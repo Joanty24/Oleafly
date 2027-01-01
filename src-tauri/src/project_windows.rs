@@ -4,7 +4,7 @@ mod tests;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime, Webview, Window, WindowEvent};
@@ -60,12 +60,24 @@ impl Launch {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Entry {
+    background: Option<BackgroundProject>,
     project: Option<String>,
     pending: Option<String>,
     launch: Option<Launch>,
     focused_at: u64,
     placement: Option<Placement>,
 }
+
+// Set only for editors loaded by MCP while hidden. Revealing or repurposing
+// the window permanently hands it to the user.
+#[derive(Clone, Debug, PartialEq)]
+struct BackgroundProject {
+    id: String,
+    idle_since: Option<Instant>,
+    releasing: bool,
+}
+
+const IDLE_GRACE: Duration = Duration::from_secs(30);
 
 impl Entry {
     fn holds(&self, project_id: &str) -> bool {
@@ -75,7 +87,10 @@ impl Entry {
     }
 
     fn idle(&self) -> bool {
-        self.project.is_none() && self.pending.is_none() && self.launch.is_none()
+        self.project.is_none()
+            && self.pending.is_none()
+            && self.launch.is_none()
+            && self.background.is_none()
     }
 }
 
@@ -126,7 +141,50 @@ impl Registry {
         let focused_at = self.tick();
         if let Some(entry) = self.windows.get_mut(label) {
             entry.focused_at = focused_at;
+            entry.background = None;
         }
+    }
+
+    fn manage_hidden(&mut self, label: &str, id: &str) {
+        if let Some(entry) = self.windows.get_mut(label) {
+            entry.background = Some(BackgroundProject {
+                id: id.into(),
+                idle_since: None,
+                releasing: false,
+            });
+        }
+    }
+
+    fn idle_editors(
+        &mut self,
+        projects: &std::collections::HashSet<String>,
+        now: Instant,
+    ) -> Vec<(String, String)> {
+        let mut idle = Vec::new();
+        for (label, entry) in &mut self.windows {
+            let Some(background) = &mut entry.background else {
+                continue;
+            };
+            if background.releasing
+                || entry.pending.is_some()
+                || entry.project.as_ref() != Some(&background.id)
+            {
+                continue;
+            }
+            // The lead owns the renderer lease. Handing it off during another
+            // session's work would revoke requests in otherwise unrelated windows.
+            if projects.contains(&background.id)
+                || (self.lead.as_ref() == Some(label) && !projects.is_empty())
+            {
+                background.idle_since = None;
+                continue;
+            }
+            if now.duration_since(*background.idle_since.get_or_insert(now)) >= IDLE_GRACE {
+                background.releasing = true;
+                idle.push((label.clone(), background.id.clone()));
+            }
+        }
+        idle
     }
 
     pub(crate) fn owner(&self, project_id: &str) -> Option<&str> {
@@ -160,6 +218,12 @@ impl Registry {
             return false;
         };
         let changed = entry.project != project_id || entry.pending.is_some();
+        if entry.background.as_ref().is_some_and(|bg| {
+            project_id.as_ref() != Some(&bg.id)
+                && !(project_id.is_none() && (bg.releasing || entry.launch.is_some()))
+        }) {
+            entry.background = None;
+        }
         entry.project = project_id;
         entry.pending = None;
         changed
@@ -277,6 +341,7 @@ impl Registry {
             windows: self
                 .by_recency()
                 .into_iter()
+                .filter(|(_, entry)| entry.background.is_none())
                 .map(|(label, entry)| SessionWindow {
                     main: label == MAIN_WINDOW,
                     project: entry
@@ -469,8 +534,10 @@ pub(crate) fn settled_owner(project_id: &str) -> Option<String> {
     let registry = registry();
     let label = registry.owner(project_id)?;
     let entry = registry.windows.get(label)?;
-    (entry.project.as_deref() == Some(project_id) && entry.pending.is_none())
-        .then(|| label.to_owned())
+    (entry.project.as_deref() == Some(project_id)
+        && entry.pending.is_none()
+        && !entry.background.as_ref().is_some_and(|bg| bg.releasing))
+    .then(|| label.to_owned())
 }
 
 pub(crate) fn refuse_if_open_elsewhere<R: Runtime>(
@@ -532,6 +599,9 @@ pub(crate) fn open_labels<R: Runtime>(app: &AppHandle<R>) -> Vec<String> {
 }
 
 pub(crate) fn reveal<R: Runtime>(window: &Window<R>) {
+    if let Some(entry) = registry().windows.get_mut(window.label()) {
+        entry.background = None;
+    }
     #[cfg(target_os = "macos")]
     let _ = window.app_handle().set_dock_visibility(true);
     let _ = window.unminimize();
@@ -698,24 +768,84 @@ pub(crate) async fn open_for_mcp(
     crate::paths::validate_project_id(&project_id)?;
     let owner = owner_of(&project_id);
     if owner.is_none() {
-        if registry().windows.get(caller).is_some_and(Entry::idle) {
-            return Ok(false);
-        }
         let visible = app
             .get_window(caller)
             .is_some_and(|window| window.is_visible().unwrap_or(true));
+        if registry().windows.get(caller).is_some_and(Entry::idle) {
+            if !visible {
+                registry().manage_hidden(caller, &project_id);
+            }
+            return Ok(false);
+        }
         let launch = Launch::Project {
             project_id: project_id.clone(),
         };
+        let target = project_id.clone();
         tauri::async_runtime::spawn_blocking(move || {
             let label = reserve(Some(launch));
+            if !visible {
+                registry().manage_hidden(&label, &target);
+            }
             build_with_visibility(&app, &label, None, visible)
         })
         .await
         .map_err(|error| error.to_string())??;
+    } else if owner.as_ref().is_some_and(|label| {
+        registry()
+            .windows
+            .get(label)
+            .and_then(|entry| entry.background.as_ref())
+            .is_some_and(|bg| bg.releasing)
+    }) {
+        return Err("The idle editor is closing. Retry open_project.".into());
     }
     wait_for_owner(&project_id, Duration::from_secs(20)).await?;
     Ok(true)
+}
+
+pub(crate) fn idle_mcp_editors(
+    projects: &std::collections::HashSet<String>,
+) -> Vec<(String, String)> {
+    registry().idle_editors(projects, Instant::now())
+}
+
+pub(crate) fn has_mcp_editors() -> bool {
+    registry()
+        .windows
+        .values()
+        .any(|entry| entry.background.is_some())
+}
+
+pub(crate) fn finish_mcp_release(app: &AppHandle, label: &str, id: &str, closed: bool) {
+    let disposable = {
+        let mut registry = registry();
+        let Some(entry) = registry.windows.get_mut(label) else {
+            return;
+        };
+        let Some(bg) = entry
+            .background
+            .as_mut()
+            .filter(|bg| bg.releasing && bg.id == id)
+        else {
+            return;
+        };
+        if !closed {
+            bg.releasing = false;
+            bg.idle_since = None;
+            return;
+        }
+        entry.background = None;
+        entry.pending.is_none() && entry.project.is_none()
+    };
+    // Keep the tray host available. Extra windows still go through the
+    // regular close/flush gate, never destroy a webview directly.
+    if disposable && label != MAIN_WINDOW && app.get_window(MAIN_WINDOW).is_some() {
+        if let Some(window) = app.get_window(label) {
+            if window.is_visible().is_ok_and(|visible| !visible) {
+                let _ = window.close();
+            }
+        }
+    }
 }
 
 pub(crate) async fn wait_for_owner(project_id: &str, timeout: Duration) -> Result<(), String> {

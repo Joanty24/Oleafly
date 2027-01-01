@@ -1,5 +1,6 @@
 import { i18n } from "@/i18n";
 import { emit, listen, type EventCallback, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   createOleaflyTools,
   createFigureTools,
@@ -22,6 +23,7 @@ import {
   listProjects,
   mcpBeginRendererSession,
   mcpEndRendererSession,
+  mcpFinishIdleRelease,
   mcpOpenProjectWindow,
   mcpRegisterTools,
   mcpRendererHeartbeat,
@@ -836,16 +838,44 @@ async function handleCall(payload: RendererCall, generation: number): Promise<vo
   await mcpToolResult(payload.callId, result, payload.rendererSession).catch(() => {});
 }
 
+async function releaseIdleProject(projectId: string): Promise<void> {
+  const idle = async () => {
+    if (await getCurrentWindow().isVisible()) return false;
+    const files = useFilesStore.getState();
+    return files.projectId === projectId && !files.loading && !files.saveBlocked
+      && !Object.values(files.files).some((file) => file.dirty)
+      && useCompileStore.getState().status !== "compiling"
+      && useMcpApprovalStore.getState().queue.length === 0 && bridgeCalls.queuedCalls === 0;
+  };
+  let closed = false;
+  try {
+    if (await idle()) {
+      // Recheck inside the file store's transition queue. A user may have
+      // revealed this editor or switched projects since the idle sweep.
+      await useFilesStore.getState().closeProject(idle);
+      closed = useFilesStore.getState().projectId === null;
+    }
+  } finally {
+    await mcpFinishIdleRelease(projectId, closed);
+  }
+}
+
 export async function ensureMcpListeners(): Promise<void> {
   rendererRuntime.listenersReady ??= (async () => {
     const unlisteners: UnlistenFn[] = [];
     const install = async <T>(name: string, handler: EventCallback<T>) => {
       const label = currentWindowLabel();
-      const target = label && name === "mcp:tool-call" ? { kind: "WebviewWindow" as const, label } : undefined;
+      const targeted = name === "mcp:tool-call" || name === "mcp:release-project";
+      const target = label && targeted ? { kind: "WebviewWindow" as const, label } : undefined;
       unlisteners.push(await listen<T>(name, handler, { target }));
     };
     try {
       if (currentWindowLabel() !== null) {
+        await install<{ windowLabel: string; projectId: string }>("mcp:release-project", ({ payload }) => {
+          if (payload.windowLabel === currentWindowLabel()) {
+            void releaseIdleProject(payload.projectId).catch((error: unknown) => logError("release idle MCP project", error));
+          }
+        });
         await install("mcp:refresh-registry", () => {
           if (isLeadWindow()) void refreshMcpRegistry().catch((error: unknown) => logError("refresh MCP tools", error));
         });

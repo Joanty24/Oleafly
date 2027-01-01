@@ -16,6 +16,52 @@ fn placement(x: f64) -> Placement {
 }
 
 #[test]
+fn background_cleanup_waits_for_the_last_session_and_a_full_idle_grace() {
+    let mut windows = registry_with(&["main", "project-2"]);
+    windows.settle("main", Some("thesis".into()));
+    windows.elect_lead();
+    windows.manage_hidden("main", "thesis");
+    windows.settle("project-2", Some("paper".into()));
+    windows.manage_hidden("project-2", "paper");
+    let now = Instant::now();
+    let active = std::collections::HashSet::from(["thesis".into()]);
+    assert!(windows.idle_editors(&active, now).is_empty());
+    assert!(windows
+        .idle_editors(&active, now + IDLE_GRACE / 2)
+        .is_empty());
+    let both = std::collections::HashSet::from(["paper".into(), "thesis".into()]);
+    assert!(windows.idle_editors(&both, now + IDLE_GRACE).is_empty());
+    assert!(windows
+        .idle_editors(&active, now + IDLE_GRACE * 2)
+        .is_empty());
+    assert_eq!(
+        windows.idle_editors(&active, now + IDLE_GRACE * 3),
+        vec![("project-2".into(), "paper".into())]
+    );
+    assert!(windows
+        .idle_editors(&active, now + IDLE_GRACE * 4)
+        .is_empty());
+}
+
+#[test]
+fn background_cleanup_never_claims_a_user_window_or_restores_a_hidden_editor() {
+    let mut windows = registry_with(&["main", "project-2", "project-3"]);
+    windows.settle("main", Some("personal".into()));
+    for label in ["project-2", "project-3"] {
+        windows.settle(label, Some(label.into()));
+        windows.manage_hidden(label, label);
+    }
+    assert_eq!(windows.session().windows.len(), 1);
+    windows.focus("project-2");
+    windows.settle("project-3", Some("other".into()));
+    let now = Instant::now();
+    let none = std::collections::HashSet::new();
+    assert!(windows.idle_editors(&none, now).is_empty());
+    assert!(windows.idle_editors(&none, now + IDLE_GRACE).is_empty());
+    assert_eq!(windows.session().windows.len(), 3);
+}
+
+#[test]
 fn only_main_and_numbered_project_windows_are_project_windows() {
     assert!(is_project_window("main"));
     assert!(is_project_window("project-2"));

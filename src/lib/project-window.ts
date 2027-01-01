@@ -15,9 +15,9 @@ export async function claimProjectWindow(projectId: string): Promise<boolean> {
   }
 }
 
-export function settleProjectWindow(projectId: string | null): void {
+export async function settleProjectWindow(projectId: string | null): Promise<void> {
   if (!isTauri()) return;
-  void windowSettleProject(projectId).catch((error: unknown) =>
+  await windowSettleProject(projectId).catch((error: unknown) =>
     logError("tell Oleafly which project this window shows", error),
   );
 }

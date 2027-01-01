@@ -117,6 +117,18 @@ pub async fn mcp_show_pending_approval(
 }
 
 #[tauri::command]
+pub async fn mcp_finish_idle_release(
+    webview: tauri::Webview,
+    app: AppHandle,
+    project_id: String,
+    closed: bool,
+) -> Result<(), String> {
+    require_bridge_webview(&webview)?;
+    crate::project_windows::finish_mcp_release(&app, webview.label(), &project_id, closed);
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn mcp_open_project_window(
     webview: tauri::Webview,
     app: AppHandle,

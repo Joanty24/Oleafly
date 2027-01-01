@@ -466,7 +466,7 @@ interface FilesStore {
 
   refreshProjects: () => Promise<void>;
   openProject: (id: string, shouldContinue?: () => boolean) => Promise<void>;
-  closeProject: () => Promise<void>;
+  closeProject: (shouldClose?: () => Promise<boolean>) => Promise<void>;
   dismissSaveBlocked: () => void;
   discardUnsavedAndLeave: () => Promise<void>;
   flushForQuit: () => Promise<void>;
@@ -1871,11 +1871,13 @@ export const useFilesStore = create<FilesStore>((set, get) => ({
     return enqueueProjectTransition(() => openProjectTransition(id, shouldContinue, set, get));
   },
 
-  closeProject: () => enqueueProjectTransition(async () => {
+  closeProject: (shouldClose) => enqueueProjectTransition(async () => {
+    if (shouldClose && !(await shouldClose())) return;
     const projectId = get().projectId;
     if (projectId && !(await projectLeaveAllowed({ projectId, reason: "close", targetProjectId: null }))) {
       return;
     }
+    if (shouldClose && !(await shouldClose())) return;
     if (projectId) {
       set({ loading: true });
       try {
@@ -1911,7 +1913,7 @@ export const useFilesStore = create<FilesStore>((set, get) => ({
     resetMutationGeneration();
     useProjectAvailabilityStore.getState().reset(null);
     set(EMPTY_PROJECT_STATE);
-    settleProjectWindow(null);
+    await settleProjectWindow(null);
   }),
 
   dismissSaveBlocked: () => {

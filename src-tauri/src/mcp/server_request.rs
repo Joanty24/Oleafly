@@ -185,11 +185,13 @@ impl Drop for NativeActivity {
 pub(super) async fn mcp_delete(
     State(app): State<AppHandle>,
     Extension(sessions): Extension<Sessions>,
+    axum::extract::ConnectInfo(connection): axum::extract::ConnectInfo<sessions::Connection>,
     headers: HeaderMap,
 ) -> Response {
     if let Err(response) = authenticate_request(&app.state::<McpState>(), &headers).await {
         return response;
     }
+    connection.remember(None);
     let Some(id) = headers.get(sessions::HEADER).and_then(|v| v.to_str().ok()) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
@@ -203,6 +205,7 @@ pub(super) async fn mcp_delete(
 pub(super) async fn mcp_post(
     State(app): State<AppHandle>,
     Extension(sessions): Extension<Sessions>,
+    axum::extract::ConnectInfo(connection): axum::extract::ConnectInfo<sessions::Connection>,
     request: Request,
 ) -> Response {
     let state = app.state::<McpState>();
@@ -224,6 +227,9 @@ pub(super) async fn mcp_post(
         .get("x-oleafly-project-mode")
         .is_some_and(|mode| mode == "select");
     let selection = if let Some(header) = request.headers().get(sessions::HEADER) {
+        // Once the client uses explicit IDs, never fall back to a previous
+        // selection on a pooled connection, even if an ID is invalid.
+        connection.remember(None);
         let Some(selection) = sessions.get(header.to_str().unwrap_or_default()).await else {
             return status_response(
                 StatusCode::NOT_FOUND,
@@ -237,6 +243,20 @@ pub(super) async fn mcp_post(
     let message = match parse_request(request).await {
         Ok(message) => message,
         Err(response) => return response,
+    };
+    let selection = if message["method"] == "initialize" {
+        connection.remember(None);
+        selection
+    } else if let (None, Some(id)) = (&selection, connection.legacy_id()) {
+        let Some(session) = sessions.legacy(&id, &connection).await else {
+            return status_response(
+                StatusCode::NOT_FOUND,
+                "MCP session expired. Initialize again and verify the project.",
+            );
+        };
+        Some(session)
+    } else {
+        selection
     };
     let outcome = match dispatch_authenticated(&state, epoch, &message).await {
         Ok(outcome) => outcome,
@@ -256,11 +276,17 @@ pub(super) async fn mcp_post(
             {
                 None
             } else {
-                state.active_project.lock().await.clone()
+                state
+                    .active_project
+                    .lock()
+                    .await
+                    .clone()
+                    .filter(|id| project_windows::settled_owner(id).is_some())
             };
             let Some(id) = sessions.create(project).await else {
                 return StatusCode::TOO_MANY_REQUESTS.into_response();
             };
+            connection.remember(Some(id.clone()));
             ([(sessions::HEADER, id)], Json(v)).into_response()
         }
         RpcOutcome::Reply(v) => (StatusCode::OK, Json(v)).into_response(),
@@ -280,7 +306,7 @@ pub(super) async fn mcp_post(
                 None => {
                     return status_response(
                         StatusCode::BAD_REQUEST,
-                        "Initialize MCP and include Mcp-Session-Id with tool calls.",
+                        "Initialize MCP on this connection or return Mcp-Session-Id. For clients without persistent HTTP, use oleafly mcp --bridge launch.",
                     )
                 }
             };

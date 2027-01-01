@@ -46,6 +46,7 @@ pub(super) async fn handle_serve_exit(app: AppHandle, serve_id: u64, outcome: Re
     if !claim_unexpected_serve_exit(&state, serve_id).await {
         return;
     }
+    state.sessions.end_all().await;
 
     let mut token = state.token.lock().await;
     *token = None;
@@ -94,12 +95,13 @@ pub async fn start(app: AppHandle, port: u16) -> Result<u16, String> {
 
     let router = Router::new()
         .route("/mcp", post(mcp_post).delete(super::request::mcp_delete))
-        .layer(axum::Extension(super::sessions::Sessions::default()))
+        .layer(axum::Extension(state.sessions.clone()))
         .with_state(app.clone());
     *state.token.lock().await = Some(token);
     *state.shutdown.lock().await = Some(tx);
     *state.bound_port.lock().await = Some(bound);
     spawn_listener(app.clone(), listener, router, rx, serve_id, &state).await;
+    tauri::async_runtime::spawn(sweep_idle_editors(app.clone(), serve_id));
     if let Err(error) = publish_if_ready_locked(&app, &state).await {
         rollback_failed_start(&state).await;
         return Err(combine_cleanup_error(
@@ -111,6 +113,45 @@ pub async fn start(app: AppHandle, port: u16) -> Result<u16, String> {
     Ok(bound)
 }
 
+async fn sweep_idle_editors(app: AppHandle, serve_id: u64) {
+    use crate::project_windows;
+    let state = app.state::<McpState>();
+    loop {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        if state.serve_seq.load(Ordering::Acquire) != serve_id {
+            return;
+        }
+        if state.shutdown.lock().await.is_none() && !project_windows::has_mcp_editors() {
+            return;
+        }
+        let Some(idle) = state
+            .sessions
+            .with_projects(project_windows::idle_mcp_editors)
+            .await
+        else {
+            continue;
+        };
+        for (label, project) in idle {
+            let hidden = app
+                .get_window(&label)
+                .is_some_and(|window| window.is_visible().is_ok_and(|v| !v));
+            if !hidden
+                || app
+                    .emit_to(
+                        label.as_str(),
+                        "mcp:release-project",
+                        json!({
+                            "windowLabel": label, "projectId": project
+                        }),
+                    )
+                    .is_err()
+            {
+                project_windows::finish_mcp_release(&app, &label, &project, false);
+            }
+        }
+    }
+}
+
 async fn spawn_listener(
     app: AppHandle,
     listener: tokio::net::TcpListener,
@@ -120,11 +161,14 @@ async fn spawn_listener(
     state: &McpState,
 ) {
     let runner = tauri::async_runtime::spawn(async move {
-        axum::serve(listener, router)
-            .with_graceful_shutdown(async move {
-                let _ = shutdown.changed().await;
-            })
-            .await
+        axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<super::sessions::Connection>(),
+        )
+        .with_graceful_shutdown(async move {
+            let _ = shutdown.changed().await;
+        })
+        .await
     });
     let (completed_tx, completed_rx) = oneshot::channel();
     tauri::async_runtime::spawn(async move {
@@ -144,6 +188,7 @@ async fn spawn_listener(
 }
 
 async fn rollback_failed_start(state: &McpState) {
+    state.sessions.end_all().await;
     state.published_epoch.store(0, Ordering::Release);
     *state.token.lock().await = None;
     if let Some(shutdown) = state.shutdown.lock().await.take() {
@@ -173,6 +218,7 @@ pub async fn stop(app: &AppHandle) -> Result<(), String> {
 }
 
 async fn revoke_running_server(app: &AppHandle, state: &McpState) {
+    state.sessions.end_all().await;
     let mut token = state.token.lock().await;
     *token = None;
     let published_epoch = state.published_epoch.swap(0, Ordering::AcqRel);

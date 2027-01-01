@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
     listProjects: vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []),
     mcpBeginRendererSession: vi.fn(async () => 41),
     mcpEndRendererSession: vi.fn(async (_session: number) => {}),
+    mcpFinishIdleRelease: vi.fn(async (_id: string, _closed: boolean) => {}),
     mcpOpenProjectWindow: vi.fn(async (_id: string) => true),
     mcpRegisterTools: vi.fn(async (_tools: Array<{ name: string }>, _session: number) => {}),
     mcpRendererHeartbeat: vi.fn(async (_session: number) => {}),
@@ -42,15 +43,21 @@ const mocks = vi.hoisted(() => ({
     engine: { id: "latex", label: "LaTeX" },
     engineLoaded: true,
     loading: false,
+    files: { "main.tex": { dirty: false } },
+    closeProject: vi.fn(async () => {}),
     openProject: vi.fn(async (_id: string, _allowed: () => boolean) => {}),
   },
   compile: { status: "success" },
   windowLabel: null as string | null,
+  visible: false,
   leadListener: null as ((lead: boolean) => void) | null,
   stopLead: vi.fn(),
   logError: vi.fn(async (_scope: string, _error: unknown) => {}),
 }));
 
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({ isVisible: async () => mocks.visible }),
+}));
 vi.mock("@/lib/window-events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/window-events")>()),
   currentWindowLabel: () => mocks.windowLabel,
@@ -226,6 +233,10 @@ beforeEach(async () => {
   mocks.files.projectId = "proj";
   mocks.files.mainDoc = "main.tex";
   mocks.files.loading = false;
+  mocks.files.files["main.tex"].dirty = false;
+  mocks.files.closeProject.mockReset();
+  mocks.visible = false;
+  mocks.compile.status = "success";
   mocks.files.engineLoaded = true;
   for (const fn of Object.values(mocks.api)) fn.mockClear();
   mocks.clearInterval.mockClear();
@@ -593,6 +604,28 @@ describe("MCP bridge runtime", () => {
     leadChanged(true);
     await until(() => expect(mocks.api.mcpRegisterTools).toHaveBeenLastCalledWith(expect.any(Array), 43));
     expect(mocks.logError).not.toHaveBeenCalled();
+  });
+
+  it("releases a clean hidden project after the last client leaves", async () => {
+    mocks.windowLabel = "project-2";
+    await bridge.startMcpBridge();
+    mocks.files.closeProject.mockImplementation(async () => { mocks.files.projectId = null; });
+    emit("mcp:release-project", { windowLabel: "project-2", projectId: "proj" });
+    await until(() => expect(mocks.api.mcpFinishIdleRelease).toHaveBeenCalledWith("proj", true));
+    expect(mocks.files.closeProject).toHaveBeenCalledOnce();
+  });
+
+  it.each(["visible", "dirty", "compiling", "changed", "loading"])("keeps a %s project open during cleanup", async (reason) => {
+    mocks.windowLabel = "project-2";
+    await bridge.startMcpBridge();
+    if (reason === "visible") mocks.visible = true;
+    if (reason === "dirty") mocks.files.files["main.tex"].dirty = true;
+    if (reason === "compiling") mocks.compile.status = "compiling";
+    if (reason === "changed") mocks.files.projectId = "other";
+    if (reason === "loading") mocks.files.loading = true;
+    emit("mcp:release-project", { windowLabel: "project-2", projectId: "proj" });
+    await until(() => expect(mocks.api.mcpFinishIdleRelease).toHaveBeenCalledWith("proj", false));
+    expect(mocks.files.closeProject).not.toHaveBeenCalled();
   });
 
   it("routes a call only to its owner and checks the project again after queueing", async () => {

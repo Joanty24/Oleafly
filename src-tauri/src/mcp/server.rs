@@ -38,6 +38,7 @@ const INSTRUCTIONS: &str = "Oleafly edits LaTeX, Typst and Markdown. Start with 
     and changes made with append_to_note or edit_note_section wait in the note as suggestions the user accepts.";
 
 pub struct McpState {
+    sessions: sessions::Sessions,
     pub(crate) opening: Mutex<()>,
     pub(crate) control: Mutex<()>,
     pub lifecycle: Mutex<()>,
@@ -95,6 +96,7 @@ pub(crate) struct PendingCall {
 impl Default for McpState {
     fn default() -> Self {
         Self {
+            sessions: sessions::Sessions::default(),
             opening: Mutex::new(()),
             control: Mutex::new(()),
             lifecycle: Mutex::new(()),

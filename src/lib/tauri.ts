@@ -2172,6 +2172,8 @@ export const mcpRendererHeartbeat = (rendererSession: number) =>
 export const mcpShowPendingApproval = () => invoke<void>("mcp_show_pending_approval");
 export const mcpOpenProjectWindow = (projectId: string) =>
   invoke<boolean>("mcp_open_project_window", { projectId });
+export const mcpFinishIdleRelease = (projectId: string, closed: boolean) =>
+  invoke<void>("mcp_finish_idle_release", { projectId, closed });
 export const mcpEndRendererSession = async (rendererSession: number) => {
   await invoke<void>("mcp_end_renderer_session", { rendererSession });
   if (activeMcpRendererSession === rendererSession) {
