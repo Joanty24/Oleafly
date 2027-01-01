@@ -60,7 +60,15 @@ fn instructions_describe_every_document_engine() {
         assert!(instructions.contains(engine), "{engine}: {instructions}");
     }
     assert!(!instructions.contains("LaTeX editor"), "{instructions}");
-    assert!(instructions.contains("get_status"), "{instructions}");
+    for step in [
+        "get_status",
+        "list_projects",
+        "open_project",
+        "project_id",
+        "read-only",
+    ] {
+        assert!(instructions.contains(step), "{instructions}");
+    }
 }
 
 #[test]

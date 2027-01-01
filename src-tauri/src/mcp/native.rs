@@ -100,7 +100,10 @@ fn resolve_project_in(
         .map_err(|e| format!("could not resolve the projects directory: {e}"))?;
     let project_id = reported
         .filter(|project| !project.is_empty())
-        .ok_or_else(|| "no project is open in Oleafly".to_string())?;
+        .ok_or_else(|| {
+            "No project is open in Oleafly. Call get_status for project selection instructions."
+                .to_string()
+        })?;
     crate::paths::validate_project_id(&project_id)?;
     if linked_root(&project_id)?.is_some() {
         return Ok(project_id);
@@ -688,7 +691,9 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(resolve_project_in(&root, &json!({}), Some(String::new()), no_linked).is_err());
-        assert!(resolve_project_in(&root, &json!({}), None, no_linked).is_err());
+        assert!(resolve_project_in(&root, &json!({}), None, no_linked)
+            .unwrap_err()
+            .contains("get_status"));
         std::fs::remove_dir_all(root).unwrap();
     }
 

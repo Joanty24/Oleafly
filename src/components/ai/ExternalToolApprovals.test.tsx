@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { invoke } from "@tauri-apps/api/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ openProjectLocation: vi.fn(async () => true) }));
 
-vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => false, invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => false, invoke: vi.fn(async () => {}) }));
 vi.mock("@/lib/open-location", () => ({ openProjectLocation: mocks.openProjectLocation }));
 
 import enAi from "@/i18n/locales/en/ai.json" with { type: "json" };
@@ -30,6 +31,7 @@ function openMore() {
 afterEach(() => {
   act(() => useMcpApprovalStore.getState().cancelAll());
   mocks.openProjectLocation.mockClear();
+  vi.mocked(invoke).mockClear();
   useFilesStore.setState({ tree: [] });
 });
 
@@ -37,6 +39,7 @@ describe("ExternalToolApprovals", () => {
   it("stays hidden with nothing to approve", () => {
     const { container } = render(<ExternalToolApprovals />);
     expect(container).toBeEmptyDOMElement();
+    expect(invoke).not.toHaveBeenCalledWith("mcp_show_pending_approval");
   });
 
   it("floats one strip for the oldest request, counts the queue and answers them in turn", async () => {
@@ -45,6 +48,7 @@ describe("ExternalToolApprovals", () => {
     const second = ask({ tool: "delete_file", summary: "Delete notes.tex", path: "notes.tex" });
 
     const panel = await screen.findByTestId("mcp-approval-panel");
+    expect(invoke).toHaveBeenCalledWith("mcp_show_pending_approval");
     const strip = await within(panel).findByTestId("approval-strip");
     expect(strip).toHaveAccessibleName(`${row.kind.command} · ${row.mcpClient}`);
     expect(within(strip).getByText("make")).toBeInTheDocument();

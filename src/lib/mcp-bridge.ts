@@ -354,11 +354,15 @@ function createSkillTools(): Record<string, McpToolEntry> {
 function createMcpOnlyTools(
   confirm: ConfirmFn,
   mutationAllowed: () => boolean,
+  readOnly: boolean,
 ): Record<string, McpToolEntry> {
+  const chooseProject = readOnly
+    ? "Read-only mode. Ask the user to open the intended project in Oleafly, then check get_status."
+    : "Call list_projects, then open_project with the intended project's id as project_id. Ask the user if the choice is unclear. Verify with get_status.";
   return {
     get_status: {
       description:
-        "Get the app status: Oleafly version, the currently open project, its main document, its document engine (latex, latexmk, typst or markdown), and the last compile outcome with the reason it failed, if any. Call this first to orient yourself.",
+        `Call first. Reports the desktop app's active project, main document, engine and last compile outcome. A null project_id means no project is open. ${chooseProject}`,
       inputSchema: { type: "object", properties: {}, required: [], additionalProperties: false },
       execute: async () => {
         const files = useFilesStore.getState();
@@ -366,6 +370,7 @@ function createMcpOnlyTools(
         return {
           app_version: await appVersion().catch(() => "unknown"),
           project_id: files.projectId,
+          ...(!files.projectId ? { next_step: chooseProject } : {}),
           main_doc: files.mainDoc ?? null,
           engine: files.engineLoaded ? files.engine.id : null,
           compile_status: compile.status,
@@ -374,11 +379,15 @@ function createMcpOnlyTools(
       },
     },
     list_projects: {
-      description: "List all projects in the Oleafly library with their ids and names.",
+      description: "List Oleafly library projects by name and id without opening one. Works even when no project is open.",
       inputSchema: { type: "object", properties: {}, required: [], additionalProperties: false },
       execute: async () => {
         try {
-          return { projects: libraryProjects(await listProjects(), useSettingsStore.getState().notes) };
+          const projects = libraryProjects(await listProjects(), useSettingsStore.getState().notes);
+          return projects.length ? { projects } : {
+            projects,
+            next_step: "The library is empty. Ask the user to open or create a project in Oleafly, then check get_status.",
+          };
         } catch (e) {
           return { error: String(e) };
         }
@@ -386,7 +395,7 @@ function createMcpOnlyTools(
     },
     open_project: {
       description:
-        "Open a project by id (see list_projects). All other tools operate on the currently open project.",
+        "Switch the shared desktop project. Pass the id from list_projects as project_id. May wait for approval in Oleafly. Check get_status before editing.",
       inputSchema: {
         type: "object",
         properties: { project_id: { type: "string", description: "The project id to open" } },
@@ -397,10 +406,13 @@ function createMcpOnlyTools(
         const id = input.project_id as string;
         try {
           const known = await listProjects();
-          if (!known.some((p) => p.id === id)) {
-            return { error: `unknown project id: ${id}` };
+          const project = known.find((p) => p.id === id);
+          if (!project) {
+            return { error: "Unknown project. Use the id from list_projects as project_id." };
           }
-          const summary = i18n.t(($) => $.core.mcp.openProjectSummary, { id });
+          const summary = i18n.t(($) => $.core.mcp.openProjectSummary, {
+            id: project.name && project.name !== id ? `${project.name} (${id})` : id,
+          });
           if (!(await confirm({ tool: "open_project", summary }))) {
             return { error: "The user declined this change.", declined: true };
           }
@@ -477,7 +489,7 @@ export function buildMcpToolRegistry(opts: {
       }) as Record<string, McpToolEntry>,
     ),
     ...createSkillTools(),
-    ...createMcpOnlyTools(opts.confirm, opts.mutationAllowed ?? (() => true)),
+    ...createMcpOnlyTools(opts.confirm, opts.mutationAllowed ?? (() => true), opts.readOnly),
     ...(createResearchTaskAiTools({ confirm: opts.confirm }) as Record<string, McpToolEntry>),
     open_overleaf_live: createOverleafAiTools({
       confirm: opts.confirm,

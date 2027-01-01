@@ -447,13 +447,16 @@ describe("MCP-only and skill tools", () => {
       success: true,
       project_id: "next",
     });
-    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ tool: "open_project" }));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
+      tool: "open_project",
+      summary: expect.stringContaining("Next (next)"),
+    }));
   });
 
   it("refuses unknown projects, declined approvals and cancelled requests", async () => {
     mocks.api.listProjects.mockResolvedValue([{ id: "next", name: "Next" }]);
     await expect(registry.open_project.execute({ project_id: "nope" })).resolves.toEqual({
-      error: "unknown project id: nope",
+      error: expect.stringContaining("list_projects"),
     });
     confirm.mockResolvedValueOnce(false);
     await expect(registry.open_project.execute({ project_id: "next" })).resolves.toEqual({

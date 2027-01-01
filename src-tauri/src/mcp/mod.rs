@@ -96,6 +96,24 @@ fn require_bridge_webview<R: tauri::Runtime>(webview: &tauri::Webview<R>) -> Res
 }
 
 #[tauri::command]
+pub async fn mcp_show_pending_approval(
+    webview: tauri::Webview,
+    app: AppHandle,
+) -> Result<(), String> {
+    require_bridge_webview(&webview)?;
+    // A real approval is waiting in the renderer. Leave visible windows
+    // alone so normal tool calls never take focus from the client.
+    let window = webview.window();
+    if crate::quick_capture::keeps_running(&app)
+        && window.is_visible().is_ok_and(|visible| !visible)
+        && crate::project_windows::current_label(&app).as_deref() == Some(window.label())
+    {
+        crate::project_windows::reveal_current(&app);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn mcp_set_active_project(
     webview: tauri::Webview,
     app: AppHandle,

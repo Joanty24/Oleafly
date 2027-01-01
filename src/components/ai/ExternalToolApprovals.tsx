@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
+import { mcpShowPendingApproval } from "@/lib/tauri";
 import { useTranslation } from "react-i18next";
 import { toolApprovalView, useOpenChangedFile } from "@/components/ai/approvals/tool-approval";
 import { ApprovalDock, useApprovalStrip } from "@/components/ai/approvals/use-approval-strip";
@@ -7,6 +8,10 @@ import { isAutoApprovable, useMcpApprovalStore } from "@/store/mcp-approvals";
 export function ExternalToolApprovals() {
   const { t } = useTranslation(["common", "ai"]);
   const queue = useMcpApprovalStore((s) => s.queue);
+  const pendingId = queue[0]?.id;
+  useEffect(() => {
+    if (pendingId !== undefined) void mcpShowPendingApproval().catch(() => {});
+  }, [pendingId]);
   const sessionAutoApprove = useMcpApprovalStore((s) => s.sessionAutoApprove);
   const decide = useMcpApprovalStore((s) => s.decide);
   const approveSession = useMcpApprovalStore((s) => s.approveSession);

@@ -282,6 +282,26 @@ describe("mcp tool registry", () => {
     expect(registry.open_project).toBeDefined();
   });
 
+  it("guides a background client through project selection without choosing for it", async () => {
+    mocks.filesState.projectId = null;
+    mocks.api.listProjects.mockResolvedValueOnce([]);
+    expect(await registry.get_status.execute({})).toMatchObject({
+      project_id: null,
+      next_step: expect.stringMatching(/list_projects.*open_project.*project_id.*get_status/),
+    });
+    expect(await registry.list_projects.execute({})).toEqual({
+      projects: [],
+      next_step: expect.stringContaining("open or create"),
+    });
+    const readOnly = buildMcpToolRegistry({ confirm: async () => false, readOnly: true, onImage: () => {} });
+    expect(readOnly.open_project).toBeUndefined();
+    expect(await readOnly.get_status.execute({})).toMatchObject({
+      next_step: expect.stringContaining("Ask the user to open"),
+    });
+    expect(readOnly.get_status.description).not.toContain("open_project");
+    mocks.filesState.projectId = "proj";
+  });
+
   it("get_status reports the project's document engine", async () => {
     mocks.filesState.engine = TYPST_ENGINE;
     mocks.filesState.mainDoc = "main.typ";
