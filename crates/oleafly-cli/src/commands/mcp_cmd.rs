@@ -16,14 +16,14 @@ const BUILD_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
 pub enum BridgeMode {
-    /// Bridge when the app has this project open, else serve on its own
+    /// Use the app if this folder is open there with MCP enabled. Otherwise read and compile the folder directly
     #[default]
     Auto,
-    /// Always bridge to the app (fail when it isn't running)
+    /// Use the running app's active project. Fail if its MCP server is unavailable
     Always,
-    /// Start Oleafly in the background if needed and bridge to its enabled server
+    /// Use the app's active project. Requires MCP enabled in Settings. Starts the app in the background with no project if needed
     Launch,
-    /// Never bridge: serve on its own
+    /// Read and compile the folder directly, even when the app is running
     Never,
 }
 

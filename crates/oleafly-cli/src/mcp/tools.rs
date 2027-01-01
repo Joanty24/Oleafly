@@ -133,7 +133,7 @@ impl McpToolSet for CoreTools {
             tool(
                 "get_status",
                 "Project status",
-                "The project this server works on: its folder, main document, engine and how the last build went. Call this first.",
+                "Call first. Reports the folder, main document, engine and last build. Use project_root even if there is no desktop library id (project_id is null).",
                 none.clone(),
                 &[],
                 object(

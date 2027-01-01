@@ -105,7 +105,7 @@ pub(crate) fn app_not_running() -> CliError {
         "mcp.app_not_running",
         "The Oleafly app isn't running with its MCP server on.",
     )
-    .hint("Turn it on in Settings › Integrations › Oleafly MCP.")
+    .hint("Enable the server in Settings › Integrations › Oleafly MCP. Use --bridge launch to start the app on demand.")
 }
 
 async fn ready_target(root: &Path) -> Option<BridgeTarget> {
@@ -122,11 +122,18 @@ pub(crate) async fn app_target(
     if let Some(target) = ready_target(root).await {
         return Ok(target);
     }
-    if !launch
-        || !crate::app_config::read_app_config(root)
-            .is_some_and(|cfg| cfg.get("mcp_enabled").and_then(|v| v.as_bool()) == Some(true))
-    {
+    if !launch {
         return Err(app_not_running());
+    }
+    if !crate::app_config::read_app_config(root)
+        .is_some_and(|cfg| cfg.get("mcp_enabled").and_then(|v| v.as_bool()) == Some(true))
+    {
+        return Err(CliError::new(
+            ErrorKind::MissingTool,
+            "mcp.enable_required",
+            "Oleafly needs permission to start its desktop MCP server.",
+        )
+        .hint("Open Oleafly once, turn on Enable MCP server in Settings › Integrations › Oleafly MCP, then reconnect your client."));
     }
     let marker = crate::daemon::paths::helper_paths(root).app_open;
     if !crate::daemon::control::app_is_open(&marker) {
@@ -523,7 +530,14 @@ mod tests {
             let error = app_target(root, launch, || panic!("unexpected launch"), Duration::ZERO)
                 .await
                 .unwrap_err();
-            assert_eq!(error.code, "mcp.app_not_running");
+            assert_eq!(
+                error.code,
+                if launch {
+                    "mcp.enable_required"
+                } else {
+                    "mcp.app_not_running"
+                }
+            );
         }
         let error = app_target(root, true, || Ok(()), Duration::from_millis(10))
             .await

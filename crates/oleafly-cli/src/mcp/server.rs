@@ -112,7 +112,10 @@ pub(crate) fn classify(text: &str) -> Line {
 
 pub(crate) fn instructions(root: &std::path::Path) -> String {
     format!(
-        "Oleafly's command-line server for the LaTeX, Typst or Markdown project in {}. Start with get_status or project_map. compile builds the PDF and returns errors with file and line. Edit files with your own tools; this server reads files and builds.",
+        "Oleafly's standalone server for the LaTeX, Typst or Markdown project in {}. \
+         Start with get_status or project_map. The working folder is project_root, even when project_id is null. \
+         This server reads and builds that folder only. Use your own tools for edits. \
+         Call compile to build the PDF and get errors with file and line.",
         root.display()
     )
 }
@@ -238,6 +241,9 @@ mod tests {
 
     #[test]
     fn instructions_name_the_project() {
-        assert!(instructions(std::path::Path::new("/p/thesis")).contains("/p/thesis"));
+        let guide = instructions(std::path::Path::new("/p/thesis"));
+        for detail in ["/p/thesis", "project_root", "project_id is null", "compile"] {
+            assert!(guide.contains(detail), "{guide}");
+        }
     }
 }
