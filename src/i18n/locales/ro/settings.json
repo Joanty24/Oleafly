@@ -2530,6 +2530,10 @@
         "title": "Conectează-ți aplicațiile"
       },
       "description": "Claude Desktop, Claude Code, Cursor și alți clienți MCP pot citi, modifica și compila proiectul deschis, cu aprobarea ta pentru fiecare schimbare.",
+      "atLogin": {
+        "label": "Pornește Oleafly la conectare",
+        "description": "Pornește în fundal și menține MCP disponibil după închiderea ultimei ferestre. Ieși din Oleafly pentru a opri serverul."
+      },
       "enable": {
         "ariaLabel": "Activează serverul MCP",
         "description": "Ascultă doar pe acest computer, cât timp Oleafly este deschis.",

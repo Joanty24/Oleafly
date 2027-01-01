@@ -2492,6 +2492,10 @@
         "title": "连接你的应用"
       },
       "description": "Claude Desktop、Claude Code、Cursor 及其他 MCP 客户端可以读取、编辑和编译当前打开的项目，每次更改都需经你批准。",
+      "atLogin": {
+        "label": "登录时启动 Oleafly",
+        "description": "在后台启动，关闭最后一个窗口后仍可使用 MCP。退出 Oleafly 即可停止服务。"
+      },
       "enable": {
         "ariaLabel": "启用 MCP 服务器",
         "description": "仅在 Oleafly 打开时监听本机。",

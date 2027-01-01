@@ -311,6 +311,8 @@ pub struct AppConfig {
     pub git_auto_init: bool,
     #[serde(default)]
     pub mcp_enabled: bool,
+    #[serde(default)]
+    pub mcp_start_at_login: bool,
     #[serde(default = "default_mcp_port")]
     pub mcp_port: u16,
     #[serde(default)]
@@ -418,6 +420,7 @@ impl Default for AppConfig {
             checkpoint_notifications: true,
             git_auto_init: true,
             mcp_enabled: false,
+            mcp_start_at_login: false,
             mcp_port: default_mcp_port(),
             mcp_read_only: false,
             mcp_approval_policy: default_mcp_approval_policy(),
@@ -1462,6 +1465,7 @@ fn set_config_blocking(mut config: AppConfig) -> Result<(), String> {
     drop_probes_for_moved_endpoints(&mut config, &stored);
     drop_stamps_for_removed_providers(&mut config);
     keep_cli_settings(&mut config, &stored);
+    config.mcp_start_at_login = stored.mcp_start_at_login;
     config.mcp_servers = stored.mcp_servers;
     config.typst_default_version = stored.typst_default_version;
     config.ai_tools_model = stored.ai_tools_model;
@@ -1723,15 +1727,18 @@ mod tests {
         update_config(|config| {
             config.research_background_enabled = false;
             config.research_background_at_login = true;
+            config.mcp_start_at_login = true;
             Ok(())
         })
         .unwrap();
         let mut incoming = get_config_blocking().unwrap();
         incoming.research_background_enabled = true;
         incoming.research_background_at_login = false;
+        incoming.mcp_start_at_login = false;
         tauri::async_runtime::block_on(set_config(incoming)).unwrap();
         let stored = read_config().unwrap();
         assert!(!stored.research_background_enabled && stored.research_background_at_login);
+        assert!(stored.mcp_start_at_login);
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -2658,6 +2665,12 @@ mod tests {
     fn mcp_defaults_are_safe() {
         let cfg = AppConfig::default();
         assert!(!cfg.mcp_enabled);
+        assert!(!cfg.mcp_start_at_login);
+        assert!(
+            !serde_json::from_str::<AppConfig>("{}")
+                .unwrap()
+                .mcp_start_at_login
+        );
         assert_eq!(cfg.mcp_port, 5323);
         assert!(!cfg.mcp_read_only);
         assert_eq!(cfg.mcp_approval_policy, "ask");

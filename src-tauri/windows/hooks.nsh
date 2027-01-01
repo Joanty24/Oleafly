@@ -109,5 +109,11 @@
     ${If} $R6 == $R5
       DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "OleaflyBackground"
     ${EndIf}
+    ; Shared Quick Capture and MCP login item, only for this installation.
+    ReadRegStr $R7 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "OleaflyQuickCapture"
+    StrCpy $R6 $R7 $R4
+    ${If} $R6 == $R5
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "OleaflyQuickCapture"
+    ${EndIf}
   ${EndIf}
 !macroend

@@ -24,6 +24,7 @@ pub struct QuickCaptureState {
     enabled: AtomicBool,
     requested: AtomicBool,
     background: AtomicBool,
+    preferences: tokio::sync::Mutex<BackgroundPreferences>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -44,6 +45,98 @@ pub struct QuickCaptureStatus {
     pub at_login: LoginItemState,
 }
 
+#[derive(Clone, Copy, Default)]
+struct BackgroundPreferences {
+    capture: bool,
+    mcp_at_login: bool,
+    mcp_on_demand: bool,
+}
+
+impl BackgroundPreferences {
+    fn at_login(self) -> bool {
+        self.capture || self.mcp_at_login
+    }
+
+    fn keep_running(self) -> bool {
+        self.at_login() || self.mcp_on_demand
+    }
+}
+
+impl QuickCaptureState {
+    pub(crate) fn init_background(&mut self, mcp_enabled: bool, at_login: bool, on_demand: bool) {
+        let prefs = self.preferences.get_mut();
+        prefs.mcp_at_login = mcp_enabled && at_login;
+        prefs.mcp_on_demand = mcp_enabled && on_demand;
+    }
+
+    fn update_tray<R: Runtime>(&self, app: &AppHandle<R>, prefs: BackgroundPreferences) {
+        self.background
+            .store(prefs.keep_running(), Ordering::Release);
+        crate::tray::show(
+            app,
+            prefs.keep_running(),
+            self.enabled.load(Ordering::Acquire),
+        );
+    }
+}
+
+async fn sync_sign_in(wanted: bool) -> LoginItemState {
+    tauri::async_runtime::spawn_blocking(move || start_at_sign_in(wanted))
+        .await
+        .unwrap_or_else(|error| LoginItemState::Unsupported {
+            reason: format!("The sign-in check stopped: {error}"),
+        })
+}
+
+// Serialize both features' requests so disabling one never removes the
+// other's registration. A one-off MCP launch never opts into sign-in.
+pub(crate) async fn set_mcp_at_login<R: Runtime>(
+    app: &AppHandle<R>,
+    enabled: bool,
+) -> Result<LoginItemState, String> {
+    let state = app.state::<QuickCaptureState>();
+    let mut prefs = state.preferences.lock().await;
+    let next = BackgroundPreferences {
+        mcp_at_login: enabled,
+        ..*prefs
+    };
+    let result = sync_sign_in(next.at_login()).await;
+    if matches!(
+        result,
+        LoginItemState::Unsupported { .. } | LoginItemState::MoveApp
+    ) {
+        return Ok(result);
+    }
+    if (result == LoginItemState::Enabled) != next.at_login() {
+        return Err("Oleafly couldn't change its sign-in entry.".into());
+    }
+    if let Err(error) = crate::config::update_config(|cfg| {
+        if enabled && !cfg.mcp_enabled {
+            return Err("Turn on the MCP server first.".into());
+        }
+        cfg.mcp_start_at_login = enabled;
+        Ok(())
+    }) {
+        sync_sign_in(prefs.at_login()).await;
+        return Err(error);
+    }
+    *prefs = next;
+    state.update_tray(app, next);
+    Ok(result)
+}
+
+pub(crate) async fn mcp_disabled<R: Runtime>(app: &AppHandle<R>) {
+    let state = app.state::<QuickCaptureState>();
+    let mut prefs = state.preferences.lock().await;
+    if !prefs.mcp_at_login && !prefs.mcp_on_demand {
+        return;
+    }
+    prefs.mcp_at_login = false;
+    prefs.mcp_on_demand = false;
+    sync_sign_in(prefs.at_login()).await;
+    state.update_tray(app, *prefs);
+}
+
 pub(crate) fn wayland_session(var: impl Fn(&str) -> Option<String>) -> bool {
     var("WAYLAND_DISPLAY").is_some_and(|display| !display.is_empty())
         || var("XDG_SESSION_TYPE").is_some_and(|kind| kind.eq_ignore_ascii_case("wayland"))
@@ -58,7 +151,12 @@ pub(crate) fn requested_in<S: AsRef<str>>(args: &[S]) -> bool {
 }
 
 pub(crate) fn background_launch<S: AsRef<str>>(args: &[S]) -> bool {
-    args.iter().any(|arg| arg.as_ref() == BACKGROUND_FLAG)
+    args.iter().any(|arg| {
+        matches!(
+            arg.as_ref(),
+            BACKGROUND_FLAG | oleafly_cli::mcp::MCP_BACKGROUND_FLAG
+        )
+    })
 }
 
 pub(crate) fn note_hidden_launch() {
@@ -97,7 +195,7 @@ fn sign_in_exec() -> login_item::LoginExec {
     let appimage = std::env::var_os("APPIMAGE")
         .filter(|value| cfg!(target_os = "linux") && !value.is_empty())
         .map(std::path::PathBuf::from);
-    login_item::login_exec(&login_item::QUICK_CAPTURE, &exe, appimage.as_deref())
+    login_item::login_exec(&login_item::DESKTOP, &exe, appimage.as_deref())
 }
 
 fn start_at_sign_in(wanted: bool) -> LoginItemState {
@@ -140,7 +238,7 @@ fn sign_in_change(
     }
     login_item::set(&env, exec, wanted).unwrap_or_else(|error| {
         let _ = crate::project::append_app_log(format!(
-            "Could not change quick capture's sign-in entry: {error}"
+            "Could not change Oleafly's sign-in entry: {error}"
         ));
         login_item::status(&env, exec)
     })
@@ -430,14 +528,10 @@ pub async fn quick_capture_configure<R: Runtime>(
     let supported = global_shortcuts_supported();
     unregister(&app, &state);
     state.enabled.store(enabled, Ordering::Release);
-    let background = enabled && background;
-    state.background.store(background, Ordering::Release);
-    crate::tray::show(&app, background);
-    let at_login = tauri::async_runtime::spawn_blocking(move || start_at_sign_in(background))
-        .await
-        .unwrap_or_else(|error| LoginItemState::Unsupported {
-            reason: format!("The sign-in check stopped: {error}"),
-        });
+    let mut prefs = state.preferences.lock().await;
+    prefs.capture = enabled && background;
+    state.update_tray(&app, *prefs);
+    let at_login = sync_sign_in(prefs.at_login()).await;
     let wanted = accelerator.filter(|value| enabled && supported && !value.trim().is_empty());
     let failure = match wanted {
         Some(accelerator) => register(&app, &state, &accelerator).err(),
@@ -455,9 +549,9 @@ pub async fn quick_capture_configure<R: Runtime>(
     } else {
         close_window(&app);
     }
-    if !background && HIDDEN_AT_LAUNCH.load(Ordering::Acquire) {
+    if !prefs.keep_running() && HIDDEN_AT_LAUNCH.load(Ordering::Acquire) {
         let _ = crate::project::append_app_log(
-            "Quick capture isn't kept ready any more, so the copy started at sign-in is quitting."
+            "No feature needs Oleafly in the background, so the hidden copy is quitting."
                 .to_string(),
         );
         app.exit(0);
@@ -540,6 +634,8 @@ mod tests {
         assert!(!background_launch(&["/usr/bin/oleafly", "--background=1"]));
         assert!(!background_launch(&["/usr/bin/oleafly", "--quick-capture"]));
         assert!(!background_launch::<&str>(&[]));
+        assert!(background_launch(&["oleafly", "--mcp-background"]));
+        assert!(!background_launch(&["oleafly", "--mcp-background=1"]));
     }
 
     #[test]
@@ -643,7 +739,7 @@ mod tests {
 
     fn capture_exec() -> login_item::LoginExec {
         login_item::login_exec(
-            &login_item::QUICK_CAPTURE,
+            &login_item::DESKTOP,
             std::path::Path::new("/usr/bin/oleafly"),
             None,
         )
@@ -656,7 +752,7 @@ mod tests {
         let entry = home
             .path()
             .join(".config/autostart")
-            .join(login_item::QUICK_CAPTURE.autostart_file);
+            .join(login_item::DESKTOP.autostart_file);
 
         assert_eq!(
             sign_in_change(true, linux_sign_in(home.path()), &exec, true),
@@ -700,10 +796,29 @@ mod tests {
     #[test]
     fn the_sign_in_entry_starts_this_program_in_the_background() {
         let exec = sign_in_exec();
-        assert_eq!(exec.entry, &login_item::QUICK_CAPTURE);
+        assert_eq!(exec.entry, &login_item::DESKTOP);
         assert_eq!(exec.args, vec![BACKGROUND_FLAG.to_string()]);
         if std::env::var_os("APPIMAGE").is_none() {
             assert_eq!(exec.program, std::env::current_exe().unwrap());
+        }
+    }
+
+    #[test]
+    fn background_launches_share_one_login_item_and_respect_disabled_mcp() {
+        for enabled in [false, true] {
+            for at_login in [false, true] {
+                for on_demand in [false, true] {
+                    let mut state = QuickCaptureState::default();
+                    state.init_background(enabled, at_login, on_demand);
+                    let prefs = state.preferences.get_mut();
+                    assert_eq!(prefs.at_login(), enabled && at_login);
+                    assert_eq!(prefs.keep_running(), enabled && (at_login || on_demand));
+                    prefs.capture = true;
+                    assert!(prefs.at_login() && prefs.keep_running());
+                    prefs.mcp_at_login = false;
+                    assert!(prefs.at_login() && prefs.keep_running());
+                }
+            }
         }
     }
 

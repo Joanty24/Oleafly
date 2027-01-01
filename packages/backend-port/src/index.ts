@@ -945,6 +945,7 @@ export interface AppConfig {
     checkpoint_notifications: boolean;
     git_auto_init: boolean;
     mcp_enabled: boolean;
+    mcp_start_at_login?: boolean;
     mcp_port: number;
     mcp_read_only: boolean;
     mcp_approval_policy: string;

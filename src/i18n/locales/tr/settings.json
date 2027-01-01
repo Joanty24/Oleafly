@@ -2511,6 +2511,10 @@
         "title": "Uygulamalarınızı bağlayın"
       },
       "description": "Claude Desktop, Claude Code, Cursor ve diğer MCP istemcileri, her değişiklik için sizin onayınızla açık projeyi okuyabilir, düzenleyebilir ve derleyebilir.",
+      "atLogin": {
+        "label": "Oturum açıldığında Oleafly’ı başlat",
+        "description": "Arka planda başlar ve son pencereyi kapattığınızda MCP kullanılabilir kalır. Durdurmak için Oleafly’dan çıkın."
+      },
       "enable": {
         "ariaLabel": "MCP sunucusunu aç",
         "description": "Yalnızca Oleafly açıkken bu bilgisayarda dinler.",

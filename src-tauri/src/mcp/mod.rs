@@ -217,17 +217,33 @@ pub async fn mcp_status(app: AppHandle) -> Result<McpStatus, String> {
 }
 
 #[tauri::command]
+pub async fn mcp_set_start_at_login(
+    app: AppHandle,
+    enabled: bool,
+) -> Result<oleafly_cli::daemon::login_item::LoginItemState, String> {
+    let state = app.state::<McpState>();
+    let _control = state.control.lock().await;
+    if enabled && !crate::config::read_config()?.mcp_enabled {
+        return Err("Turn on the MCP server first.".into());
+    }
+    crate::quick_capture::set_mcp_at_login(&app, enabled).await
+}
+
+#[tauri::command]
 pub async fn mcp_set_enabled(app: AppHandle, enabled: bool) -> Result<McpStatus, String> {
     let state = app.state::<McpState>();
     let control = state.control.lock().await;
     if !enabled {
         let stop_result = server::stop(&app).await;
-        finish_disable(stop_result, || {
+        let result = finish_disable(stop_result, || {
             crate::config::update_config(|cfg| {
                 cfg.mcp_enabled = false;
+                cfg.mcp_start_at_login = false;
                 Ok(())
             })
-        })?;
+        });
+        crate::quick_capture::mcp_disabled(&app).await;
+        result?;
         drop(control);
         return status(&app).await;
     }

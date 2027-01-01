@@ -363,7 +363,22 @@ fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
 }
 
 fn quick_capture_state() -> quick_capture::QuickCaptureState {
-    let state = quick_capture::QuickCaptureState::default();
+    let mut state = quick_capture::QuickCaptureState::default();
+    // Read just the persisted switches, without loading credentials here.
+    if let Some(cfg) = paths::oleafly_root()
+        .ok()
+        .and_then(|root| oleafly_cli::app_config::read_app_config(&root))
+    {
+        state.init_background(
+            cfg.get("mcp_enabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            cfg.get("mcp_start_at_login")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            std::env::args_os().any(|arg| arg == oleafly_cli::mcp::MCP_BACKGROUND_FLAG),
+        );
+    }
     quick_capture::note_launch_request(
         &state,
         std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()),
@@ -1511,6 +1526,7 @@ pub fn run() {
             mcp::mcp_tool_result,
             mcp::mcp_status,
             mcp::mcp_set_enabled,
+            mcp::mcp_set_start_at_login,
             mcp::mcp_restart_server,
             mcp::mcp_connection_info,
             mcp::mcp_regenerate_token,

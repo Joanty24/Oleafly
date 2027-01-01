@@ -61,34 +61,37 @@ fn remember_position<R: Runtime>(tray: &tauri::tray::TrayIcon<R>) {
     }
 }
 
-fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    let menu = Menu::with_items(
-        app,
-        &[
-            &MenuItem::with_id(
-                app,
-                CAPTURE_ITEM,
-                crate::i18n::t("notes.quickCapture.title"),
-                true,
-                None::<&str>,
-            )?,
-            &MenuItem::with_id(
-                app,
-                OPEN_ITEM,
-                crate::i18n::t("tray.open"),
-                true,
-                None::<&str>,
-            )?,
-            &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(
-                app,
-                QUIT_ITEM,
-                crate::i18n::t("menu.quit"),
-                true,
-                None::<&str>,
-            )?,
-        ],
-    )?;
+fn build<R: Runtime>(app: &AppHandle<R>, capture: bool) -> tauri::Result<()> {
+    let menu = Menu::new(app)?;
+    if capture {
+        menu.append(&MenuItem::with_id(
+            app,
+            CAPTURE_ITEM,
+            crate::i18n::t("notes.quickCapture.title"),
+            true,
+            None::<&str>,
+        )?)?;
+    }
+    menu.append_items(&[
+        &MenuItem::with_id(
+            app,
+            OPEN_ITEM,
+            crate::i18n::t("tray.open"),
+            true,
+            None::<&str>,
+        )?,
+        &PredefinedMenuItem::separator(app)?,
+        &MenuItem::with_id(
+            app,
+            QUIT_ITEM,
+            crate::i18n::t("menu.quit"),
+            true,
+            None::<&str>,
+        )?,
+    ])?;
+    if let Some(tray) = app.tray_by_id(TRAY) {
+        return tray.set_menu(Some(menu));
+    }
     let builder = TrayIconBuilder::with_id(TRAY)
         .menu(&menu)
         .tooltip(crate::i18n::t("menu.app"))
@@ -113,7 +116,7 @@ fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
-pub(crate) fn show<R: Runtime>(app: &AppHandle<R>, shown: bool) {
+pub(crate) fn show<R: Runtime>(app: &AppHandle<R>, shown: bool, capture: bool) {
     if shown && !indicator_available() {
         log("The tray icon was skipped: this system has no appindicator library.".into());
         return;
@@ -124,10 +127,7 @@ pub(crate) fn show<R: Runtime>(app: &AppHandle<R>, shown: bool) {
             drop(handle.remove_tray_by_id(TRAY));
             return;
         }
-        if handle.tray_by_id(TRAY).is_some() {
-            return;
-        }
-        if let Err(error) = build(&handle) {
+        if let Err(error) = build(&handle, capture) {
             log(format!("Could not add the tray icon: {error}"));
         }
     });
@@ -178,7 +178,7 @@ mod tests {
     #[test]
     fn turning_background_capture_off_leaves_no_tray_icon() {
         let app = tauri::test::mock_app();
-        show(app.handle(), false);
+        show(app.handle(), false, false);
         assert!(app.tray_by_id(TRAY).is_none());
     }
 }

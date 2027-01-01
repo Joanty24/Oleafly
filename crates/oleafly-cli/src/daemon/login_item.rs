@@ -35,12 +35,14 @@ pub const HELPER: LoginEntry = LoginEntry {
     args: &["--oleafly-daemon", "--at-login"],
 };
 
-pub const QUICK_CAPTURE: LoginEntry = LoginEntry {
+// Keep the original identifiers so existing Quick Capture users share a
+// single login item with the desktop MCP server after an upgrade.
+pub const DESKTOP: LoginEntry = LoginEntry {
     label: "com.oleafly.app.quick-capture",
     run_value: "OleaflyQuickCapture",
     autostart_file: "com.oleafly.app.quick-capture.desktop",
-    name: "Oleafly quick capture",
-    comment: "Keeps Oleafly quick capture ready in the background",
+    name: "Oleafly",
+    comment: "Starts Oleafly in the background",
     process_type: "Interactive",
     args: &["--background"],
 };
@@ -582,13 +584,13 @@ mod tests {
     fn quick_capture_starts_the_app_in_the_background_beside_the_helper() {
         let home = tempfile::tempdir().unwrap();
         let program = Path::new("/Applications/Oleafly.app/Contents/MacOS/Oleafly");
-        let capture = login_exec(&QUICK_CAPTURE, program, None);
+        let capture = login_exec(&DESKTOP, program, None);
         let helper = login_exec(&HELPER, program, None);
         let plist = launch_agent_plist(&capture);
         assert!(plist.contains("<string>com.oleafly.app.quick-capture</string>"));
         assert!(plist.contains("<string>--background</string>"));
         assert!(plist.contains("<string>Interactive</string>"));
-        assert!(autostart_entry(&capture).contains("Name=Oleafly quick capture"));
+        assert!(autostart_entry(&capture).contains("Name=Oleafly"));
         for platform in [Platform::MacOs, Platform::Linux] {
             let env = env(platform, home.path());
             set(&env, &helper, true).unwrap();
@@ -604,7 +606,7 @@ mod tests {
             registry: Some(Box::new(registry.clone())),
             ..env(Platform::Windows, home.path())
         };
-        let capture = login_exec(&QUICK_CAPTURE, Path::new(r"C:\Oleafly\Oleafly.exe"), None);
+        let capture = login_exec(&DESKTOP, Path::new(r"C:\Oleafly\Oleafly.exe"), None);
         set(&windows, &capture, true).unwrap();
         assert_eq!(
             registry.get("OleaflyQuickCapture").as_deref(),

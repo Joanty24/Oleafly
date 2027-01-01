@@ -2511,6 +2511,10 @@
         "title": "Ihre Apps verbinden"
       },
       "description": "Claude Desktop, Claude Code, Cursor und andere MCP-Clients können das geöffnete Projekt lesen, bearbeiten und kompilieren, mit Ihrer Freigabe für jede Änderung.",
+      "atLogin": {
+        "label": "Oleafly bei der Anmeldung starten",
+        "description": "Startet im Hintergrund. MCP bleibt nach dem Schließen des letzten Fensters verfügbar, bis du Oleafly beendest."
+      },
       "enable": {
         "ariaLabel": "MCP-Server aktivieren",
         "description": "Lauscht nur auf diesem Computer, solange Oleafly geöffnet ist.",

@@ -2549,6 +2549,10 @@
         "title": "Připojte své aplikace"
       },
       "description": "Claude Desktop, Claude Code, Cursor a další klienti MCP mohou otevřený projekt číst, upravovat a kompilovat, přičemž každou změnu schvalujete vy.",
+      "atLogin": {
+        "label": "Spustit Oleafly při přihlášení",
+        "description": "Spustí se na pozadí a ponechá MCP dostupné i po zavření posledního okna. MCP zastavíte ukončením Oleafly."
+      },
       "enable": {
         "ariaLabel": "Zapnout server MCP",
         "description": "Naslouchá jen v tomto počítači a jen dokud je Oleafly otevřený.",

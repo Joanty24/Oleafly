@@ -2492,6 +2492,10 @@
         "title": "アプリを接続する"
       },
       "description": "Claude Desktop、Claude Code、Cursor などの MCP クライアントは、開いているプロジェクトを読み、編集し、コンパイルできます。変更のたびにあなたの承認が必要です。",
+      "atLogin": {
+        "label": "ログイン時に Oleafly を起動",
+        "description": "バックグラウンドで起動し、最後のウィンドウを閉じた後も MCP を利用できます。停止するには Oleafly を終了してください。"
+      },
       "enable": {
         "ariaLabel": "MCP サーバーを有効にする",
         "description": "Oleafly が開いている間、このコンピュータ上でのみ待ち受けます。",

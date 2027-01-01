@@ -2492,6 +2492,10 @@
         "title": "앱 연결하기"
       },
       "description": "Claude Desktop, Claude Code, Cursor를 비롯한 MCP 클라이언트가 열려 있는 프로젝트를 읽고 편집하고 컴파일할 수 있으며, 모든 변경은 사용자의 승인을 거칩니다.",
+      "atLogin": {
+        "label": "로그인 시 Oleafly 시작",
+        "description": "백그라운드에서 시작하며 마지막 창을 닫아도 MCP를 사용할 수 있습니다. 중지하려면 Oleafly를 종료하세요."
+      },
       "enable": {
         "ariaLabel": "MCP 서버 사용",
         "description": "Oleafly가 열려 있는 동안 이 컴퓨터에서만 수신합니다.",

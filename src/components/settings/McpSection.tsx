@@ -22,6 +22,7 @@ import {
   mcpRegenerateToken,
   mcpRestartServer,
   mcpSetEnabled,
+  mcpSetStartAtLogin,
   mcpStatus,
   setConfig,
   type AppConfig,
@@ -212,6 +213,7 @@ export function McpSection() {
       setCfg({
         ...cfg,
         mcp_enabled: next,
+        mcp_start_at_login: next && cfg.mcp_start_at_login,
         mcp_port: s.port ?? cfg.mcp_port,
       });
       useMcpActivityStore.getState().setServerRunning(!!s.running);
@@ -223,6 +225,29 @@ export function McpSection() {
     } catch (e) {
       setError(describeError(e));
       await load();
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+
+  const toggleStartAtLogin = async (next: boolean) => {
+    if (!cfg || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await mcpSetStartAtLogin(next);
+      if (result.state === "move_app") {
+        setError(t(($) => $.settings.research.background.atLogin.moveApp));
+      } else if (result.state === "unsupported") {
+        setError(result.reason);
+      } else {
+        // Quick capture may still need the same system login item.
+        setCfg((current) => current && { ...current, mcp_start_at_login: next });
+      }
+    } catch (e) {
+      setError(describeError(e));
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -422,6 +447,15 @@ export function McpSection() {
         onChange={(value) => {
           if (!busy) void toggleEnabled(value);
         }}
+      />
+
+      <SettingsToggleRow
+        testId="mcp-start-at-login"
+        label={t(($) => $.settings.mcp.section.atLogin.label)}
+        description={t(($) => $.settings.mcp.section.atLogin.description)}
+        checked={enabled && !!cfg.mcp_start_at_login}
+        disabled={!enabled || busy}
+        onChange={(value) => void toggleStartAtLogin(value)}
       />
 
       {renderMcpStatus()}

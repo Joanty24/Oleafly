@@ -2492,6 +2492,10 @@
         "title": "Kết nối ứng dụng của bạn"
       },
       "description": "Claude Desktop, Claude Code, Cursor và các ứng dụng MCP khác có thể đọc, sửa và biên dịch dự án đang mở, với sự phê duyệt của bạn cho mọi thay đổi.",
+      "atLogin": {
+        "label": "Khởi động Oleafly khi đăng nhập",
+        "description": "Khởi động ở chế độ nền và duy trì MCP sau khi bạn đóng cửa sổ cuối cùng. Thoát Oleafly để dừng máy chủ."
+      },
       "enable": {
         "ariaLabel": "Bật máy chủ MCP",
         "description": "Chỉ lắng nghe trên máy tính này khi Oleafly đang mở.",

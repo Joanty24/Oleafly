@@ -2511,6 +2511,10 @@
         "title": "Connect your apps"
       },
       "description": "Claude Desktop, Claude Code, Cursor, and other MCP clients can read, edit, and compile the open project, with your approval for every change.",
+      "atLogin": {
+        "label": "Start Oleafly at sign-in",
+        "description": "Starts in the background and keeps MCP available after you close the last window. Quit Oleafly to stop it."
+      },
       "enable": {
         "ariaLabel": "Enable MCP server",
         "description": "Listens only on this computer while Oleafly is open.",

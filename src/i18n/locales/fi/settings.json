@@ -2511,6 +2511,10 @@
         "title": "Yhdistä sovelluksesi"
       },
       "description": "Claude Desktop, Claude Code, Cursor ja muut MCP-asiakkaat voivat lukea, muokata ja kääntää avointa projektia, ja jokainen muutos vaatii hyväksyntäsi.",
+      "atLogin": {
+        "label": "Käynnistä Oleafly sisäänkirjautuessa",
+        "description": "Käynnistyy taustalla. MCP on käytettävissä viimeisen ikkunan sulkemisen jälkeenkin, kunnes lopetat Oleaflyn."
+      },
       "enable": {
         "ariaLabel": "Ota MCP-palvelin käyttöön",
         "description": "Kuuntelee vain tällä koneella silloin, kun Oleafly on auki.",

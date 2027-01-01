@@ -1354,6 +1354,11 @@ fn the_windows_installer_stops_the_helper_and_removes_its_sign_in_entry() {
     assert!(msi.contains(r#"<Custom Action="RemoveOleaflyCommandLineTool" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>"#));
     assert!(msi.contains(&format!(r#"/v {} /f"#, login_item::HELPER.run_value)));
     assert!(msi.contains("OLEAFLY_BACKGROUND_RUN ~&lt;&lt; OLEAFLY_INSTALL_PREFIX"));
+    assert!(uninstall.contains(login_item::DESKTOP.run_value));
+    assert!(msi.contains(&format!(r#"/v {} /f"#, login_item::DESKTOP.run_value)));
+    assert!(msi.contains(
+        "NOT UPGRADINGPRODUCTCODE AND OLEAFLY_DESKTOP_RUN ~&lt;&lt; OLEAFLY_INSTALL_PREFIX"
+    ));
 }
 
 #[test]

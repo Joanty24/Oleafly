@@ -178,6 +178,39 @@ describe("McpSection server controls", () => {
     expect(mockInvoke).toHaveBeenCalledWith("mcp_set_enabled", { enabled: true });
   });
 
+  it("requires MCP, saves sign-in separately and clears it when MCP stops", async () => {
+    backend({ mcp_set_start_at_login: { state: "enabled" } });
+    const user = userEvent.setup();
+    render(<McpSection />);
+    const login = await screen.findByRole("switch", { name: mcpCopy.atLogin.label });
+    expect(login).toHaveAttribute("aria-disabled", "true");
+    await user.click(login);
+    expect(mockInvoke).not.toHaveBeenCalledWith("mcp_set_start_at_login", expect.anything());
+    const server = screen.getByTestId("mcp-enable-toggle");
+    await user.click(server);
+    expect(login).toHaveAttribute("aria-checked", "false");
+    await user.click(login);
+    expect(mockInvoke).toHaveBeenCalledWith("mcp_set_start_at_login", { enabled: true });
+    expect(login).toHaveAttribute("aria-checked", "true");
+    await user.click(login);
+    expect(mockInvoke).toHaveBeenCalledWith("mcp_set_start_at_login", { enabled: false });
+    expect(login).toHaveAttribute("aria-checked", "false");
+    await user.click(login);
+    await user.click(server);
+    expect(login).toHaveAttribute("aria-checked", "false");
+    expect(login).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("leaves sign-in off when the system rejects the request", async () => {
+    backend({ mcp_status: RUNNING, mcp_set_start_at_login: { state: "unsupported", reason: "Isolated copy" } });
+    const user = userEvent.setup();
+    render(<McpSection />);
+    const login = await screen.findByTestId("mcp-start-at-login");
+    await user.click(login);
+    expect(await screen.findByText("Isolated copy")).toBeInTheDocument();
+    expect(login).toHaveAttribute("aria-checked", "false");
+  });
+
   it("turns the server off again with the keyboard", async () => {
     const user = userEvent.setup();
     backend({

@@ -2098,6 +2098,8 @@ export const claimStarterNote = () => invoke<boolean>("claim_starter_note");
 export const mcpStatus = () => invoke<McpStatus>("mcp_status");
 export const mcpSetEnabled = (enabled: boolean) =>
   invoke<McpStatus>("mcp_set_enabled", { enabled });
+export const mcpSetStartAtLogin = (enabled: boolean) =>
+  invoke<LoginItemState>("mcp_set_start_at_login", { enabled });
 export const mcpRestartServer = () => invoke<McpStatus>("mcp_restart_server");
 export const mcpConnectionInfo = () => invoke<McpConnectionInfo>("mcp_connection_info");
 export const mcpRegenerateToken = () => invoke<void>("mcp_regenerate_token");

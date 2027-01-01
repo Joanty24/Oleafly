@@ -1,3 +1,5 @@
+pub const MCP_BACKGROUND_FLAG: &str = "--mcp-background";
+
 pub mod bridge;
 pub mod clients;
 pub(crate) mod server;

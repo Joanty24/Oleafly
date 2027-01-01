@@ -11,6 +11,9 @@
     <Property Id="OLEAFLY_BACKGROUND_RUN" Secure="yes">
       <RegistrySearch Id="OleaflyBackgroundRunSearch" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="OleaflyBackground" Type="raw" />
     </Property>
+    <Property Id="OLEAFLY_DESKTOP_RUN" Secure="yes">
+      <RegistrySearch Id="OleaflyDesktopRunSearch" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="OleaflyQuickCapture" Type="raw" />
+    </Property>
 
     <SetProperty Id="OLEAFLY_OWN_VERB" Value="&quot;[INSTALLDIR]oleafly.exe&quot; --open-folder &quot;%V&quot;" After="CostFinalize" Sequence="execute" />
     <!-- The sign-in entry is this installation's when it starts "<INSTALLDIR>... -->
@@ -40,6 +43,8 @@
 
     <SetProperty Id="RemoveOleaflyBackgroundRun" Value="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v OleaflyBackground /f" Before="RemoveOleaflyBackgroundRun" Sequence="execute" />
     <CustomAction Id="RemoveOleaflyBackgroundRun" BinaryKey="WixCA" DllEntry="WixQuietExec64" Execute="deferred" Impersonate="yes" Return="ignore" />
+    <SetProperty Id="RemoveOleaflyDesktopRun" Value="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v OleaflyQuickCapture /f" Before="RemoveOleaflyDesktopRun" Sequence="execute" />
+    <CustomAction Id="RemoveOleaflyDesktopRun" BinaryKey="WixCA" DllEntry="WixQuietExec64" Execute="deferred" Impersonate="yes" Return="ignore" />
 
     <SetProperty Id="RemoveOleaflyFolderVerb" Value="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Classes\Directory\shell\Oleafly&quot; /f" Before="RemoveOleaflyFolderVerb" Sequence="execute" />
     <CustomAction Id="RemoveOleaflyFolderVerb" BinaryKey="WixCA" DllEntry="WixQuietExec64" Execute="deferred" Impersonate="yes" Return="ignore" />
@@ -51,6 +56,7 @@
       <Custom Action="StopOleaflyHelper" Before="InstallValidate">Installed OR WIX_UPGRADE_DETECTED</Custom>
       <Custom Action="RemoveOleaflyCommandLineTool" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
       <Custom Action="RemoveOleaflyBackgroundRun" Before="InstallFinalize">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE AND OLEAFLY_BACKGROUND_RUN ~&lt;&lt; OLEAFLY_INSTALL_PREFIX</Custom>
+      <Custom Action="RemoveOleaflyDesktopRun" Before="InstallFinalize">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE AND OLEAFLY_DESKTOP_RUN ~&lt;&lt; OLEAFLY_INSTALL_PREFIX</Custom>
       <Custom Action="RemoveOleaflyFolderVerb" Before="InstallFinalize">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE AND OLEAFLY_FOLDER_VERB ~= OLEAFLY_OWN_VERB</Custom>
       <Custom Action="RemoveOleaflyBackgroundVerb" Before="InstallFinalize">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE AND OLEAFLY_BACKGROUND_VERB ~= OLEAFLY_OWN_VERB</Custom>
     </InstallExecuteSequence>
