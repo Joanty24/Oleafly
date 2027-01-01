@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { invoke } from "@tauri-apps/api/core";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import enCommon from "@/i18n/locales/en/common.json" with { type: "json" };
@@ -390,6 +390,34 @@ describe("McpSection server controls", () => {
     expect(screen.getByTestId("oleafly-mcp-server")).toHaveTextContent(
       enCommon.state.loading,
     );
+  });
+
+  it("copies on-demand settings without a token or changes to sign-in", async () => {
+    const user = userEvent.setup();
+    const write = stubClipboard();
+    backend({ mcp_status: RUNNING });
+    render(<McpSection />);
+    await user.click(await screen.findByTestId("mcp-tab-codex"));
+    await user.click(screen.getByRole("radio", { name: mcpCopy.clients.launch }));
+    expect(screen.getByText(mcpCopy.clients.launchHelp)).toBeInTheDocument();
+    const panel = () => screen.getByRole("tabpanel");
+    await user.click(within(panel()).getByRole("button", { name: enCommon.actions.copy }));
+    expect(write).toHaveBeenCalledWith([
+      "[mcp_servers.oleafly]",
+      'command = "oleafly"',
+      'args = ["mcp", "--bridge", "launch"]',
+      "startup_timeout_sec = 30",
+      "tool_timeout_sec = 300",
+    ].join("\n"));
+    for (const client of ["cursor", "claude-desktop", "claude-code"]) {
+      await user.click(screen.getByTestId(`mcp-tab-${client}`));
+      expect(panel()).toHaveTextContent(/oleafly.*mcp.*--bridge.*launch/);
+      expect(panel()).not.toHaveTextContent("Bearer");
+    }
+    await user.click(screen.getByRole("radio", { name: mcpCopy.clients.running }));
+    expect(panel()).toHaveTextContent(RUNNING.url);
+    expect(panel()).not.toHaveTextContent("secret-token");
+    expect(mockInvoke).not.toHaveBeenCalledWith("mcp_set_start_at_login", expect.anything());
   });
 
   it("highlights a client snippet for every supported client", async () => {

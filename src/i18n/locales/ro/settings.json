@@ -2527,6 +2527,9 @@
     },
     "section": {
       "clients": {
+        "running": "Rulează deja (HTTP)",
+        "launch": "Pornește la cerere",
+        "launchHelp": "Activează serverul MCP și instalează comanda de terminal oleafly. Copiază această configurație în client și reconectează-l. Oleafly pornește în fundal fără un proiect selectat. Clientul poate solicita un proiect, iar Oleafly afișează cererile de aprobare.",
         "title": "Conectează-ți aplicațiile"
       },
       "description": "Claude Desktop, Claude Code, Cursor și alți clienți MCP pot citi, modifica și compila proiectul deschis, cu aprobarea ta pentru fiecare schimbare.",

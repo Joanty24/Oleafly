@@ -2508,6 +2508,9 @@
     },
     "section": {
       "clients": {
+        "running": "Kører allerede (HTTP)",
+        "launch": "Start efter behov",
+        "launchHelp": "Aktivér MCP-serveren, og installer terminalkommandoen oleafly. Kopiér opsætningen til din klient, og opret forbindelse igen. Oleafly starter i baggrunden uden et valgt projekt. Klienten kan bede om at åbne et projekt, og Oleafly viser anmodninger om godkendelse.",
         "title": "Forbind dine apps"
       },
       "description": "Claude Desktop, Claude Code, Cursor og andre MCP-klienter kan læse, redigere og kompilere det åbne projekt, og du godkender hver ændring.",

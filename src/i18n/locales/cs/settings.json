@@ -2546,6 +2546,9 @@
     },
     "section": {
       "clients": {
+        "running": "Již spuštěno (HTTP)",
+        "launch": "Spustit na vyžádání",
+        "launchHelp": "Zapněte server MCP a nainstalujte příkaz oleafly pro terminál. Zkopírujte nastavení do klienta a znovu se připojte. Oleafly se spustí na pozadí bez vybraného projektu. Klient může požádat o otevření projektu a Oleafly zobrazí žádosti o schválení.",
         "title": "Připojte své aplikace"
       },
       "description": "Claude Desktop, Claude Code, Cursor a další klienti MCP mohou otevřený projekt číst, upravovat a kompilovat, přičemž každou změnu schvalujete vy.",

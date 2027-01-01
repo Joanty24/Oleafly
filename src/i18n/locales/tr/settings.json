@@ -2508,6 +2508,9 @@
     },
     "section": {
       "clients": {
+        "running": "Zaten çalışıyor (HTTP)",
+        "launch": "İstek üzerine başlat",
+        "launchHelp": "MCP sunucusunu etkinleştirin ve oleafly terminal komutunu kurun. Bu yapılandırmayı istemcinize kopyalayıp yeniden bağlanın. Oleafly arka planda proje seçmeden başlar. İstemci bir proje isteyebilir ve Oleafly onay isteklerini gösterir.",
         "title": "Uygulamalarınızı bağlayın"
       },
       "description": "Claude Desktop, Claude Code, Cursor ve diğer MCP istemcileri, her değişiklik için sizin onayınızla açık projeyi okuyabilir, düzenleyebilir ve derleyebilir.",

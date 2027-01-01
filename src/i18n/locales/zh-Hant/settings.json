@@ -2489,6 +2489,9 @@
     },
     "section": {
       "clients": {
+        "running": "已在執行 (HTTP)",
+        "launch": "按需啟動",
+        "launchHelp": "啟用 MCP 伺服器並安裝終端機指令 oleafly。將此設定複製到用戶端並重新連線。Oleafly 會在背景啟動，不會自動選取專案。用戶端可以要求開啟專案，Oleafly 會顯示核准要求。",
         "title": "連接你的應用程式"
       },
       "description": "Claude Desktop、Claude Code、Cursor 與其他 MCP 用戶端可以讀取、編輯並編譯已開啟的專案，每一項變更都需要你核准。",

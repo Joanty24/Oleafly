@@ -2489,6 +2489,9 @@
     },
     "section": {
       "clients": {
+        "running": "已在运行 (HTTP)",
+        "launch": "按需启动",
+        "launchHelp": "启用 MCP 服务器并安装终端命令 oleafly。将此配置复制到客户端并重新连接。Oleafly 会在后台启动，不会自动选择项目。客户端可以请求打开项目，Oleafly 会显示审批请求。",
         "title": "连接你的应用"
       },
       "description": "Claude Desktop、Claude Code、Cursor 及其他 MCP 客户端可以读取、编辑和编译当前打开的项目，每次更改都需经你批准。",

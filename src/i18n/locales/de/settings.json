@@ -2508,6 +2508,9 @@
     },
     "section": {
       "clients": {
+        "running": "Läuft bereits (HTTP)",
+        "launch": "Bei Bedarf starten",
+        "launchHelp": "Aktiviere den MCP-Server und installiere den Terminalbefehl oleafly. Kopiere diese Konfiguration in deinen Client und verbinde ihn erneut. Oleafly startet im Hintergrund ohne ausgewähltes Projekt. Der Client kann ein Projekt anfordern und Oleafly zeigt nötige Freigaben an.",
         "title": "Ihre Apps verbinden"
       },
       "description": "Claude Desktop, Claude Code, Cursor und andere MCP-Clients können das geöffnete Projekt lesen, bearbeiten und kompilieren, mit Ihrer Freigabe für jede Änderung.",

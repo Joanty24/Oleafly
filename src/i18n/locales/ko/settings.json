@@ -2489,6 +2489,9 @@
     },
     "section": {
       "clients": {
+        "running": "이미 실행 중 (HTTP)",
+        "launch": "필요할 때 시작",
+        "launchHelp": "MCP 서버를 활성화하고 터미널 명령어 oleafly를 설치하세요. 이 설정을 클라이언트에 복사하고 다시 연결하세요. Oleafly는 프로젝트를 선택하지 않은 채 백그라운드에서 시작합니다. 클라이언트에서 프로젝트를 요청할 수 있으며 승인 요청은 Oleafly에 표시됩니다.",
         "title": "앱 연결하기"
       },
       "description": "Claude Desktop, Claude Code, Cursor를 비롯한 MCP 클라이언트가 열려 있는 프로젝트를 읽고 편집하고 컴파일할 수 있으며, 모든 변경은 사용자의 승인을 거칩니다.",

@@ -2508,6 +2508,9 @@
     },
     "section": {
       "clients": {
+        "running": "Jo käynnissä (HTTP)",
+        "launch": "Käynnistä tarvittaessa",
+        "launchHelp": "Ota MCP-palvelin käyttöön ja asenna päätekomento oleafly. Kopioi asetukset asiakasohjelmaan ja yhdistä uudelleen. Oleafly käynnistyy taustalla ilman valittua projektia. Asiakasohjelma voi pyytää projektin avaamista, ja Oleafly näyttää hyväksyntäpyynnöt.",
         "title": "Yhdistä sovelluksesi"
       },
       "description": "Claude Desktop, Claude Code, Cursor ja muut MCP-asiakkaat voivat lukea, muokata ja kääntää avointa projektia, ja jokainen muutos vaatii hyväksyntäsi.",

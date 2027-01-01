@@ -2489,6 +2489,9 @@
     },
     "section": {
       "clients": {
+        "running": "Đang chạy (HTTP)",
+        "launch": "Khởi động khi cần",
+        "launchHelp": "Bật máy chủ MCP và cài đặt lệnh oleafly cho terminal. Sao chép cấu hình này vào ứng dụng khách rồi kết nối lại. Oleafly khởi động trong nền mà không chọn dự án nào. Ứng dụng khách có thể yêu cầu mở dự án và Oleafly sẽ hiển thị yêu cầu phê duyệt.",
         "title": "Kết nối ứng dụng của bạn"
       },
       "description": "Claude Desktop, Claude Code, Cursor và các ứng dụng MCP khác có thể đọc, sửa và biên dịch dự án đang mở, với sự phê duyệt của bạn cho mọi thay đổi.",

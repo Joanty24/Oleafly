@@ -95,7 +95,27 @@ function Snippet({
   );
 }
 
-function buildSnippets(url: string, bearer: string) {
+const launchJson = JSON.stringify({
+  mcpServers: { oleafly: { command: "oleafly", args: ["mcp", "--bridge", "launch"] } },
+}, null, 2);
+
+function buildSnippets(url: string, bearer: string, launch: boolean) {
+  const grok = `[mcp_servers.oleafly]\nurl = "${url}"\nheaders = { Authorization = "Bearer ${bearer}" }`;
+  if (launch) {
+    return {
+      claudeCode: "claude mcp add --scope user oleafly -- oleafly mcp --bridge launch",
+      claudeDesktop: launchJson,
+      cursor: launchJson,
+      codex: [
+        "[mcp_servers.oleafly]",
+        'command = "oleafly"',
+        'args = ["mcp", "--bridge", "launch"]',
+        "startup_timeout_sec = 30",
+        "tool_timeout_sec = 300",
+      ].join("\n"),
+      grok,
+    };
+  }
   const claudeCode = `claude mcp add --transport http oleafly ${url} --header "Authorization: Bearer ${bearer}"`;
   const claudeDesktop = JSON.stringify(
     {
@@ -129,7 +149,6 @@ function buildSnippets(url: string, bearer: string) {
     null,
     2,
   );
-  const grok = `[mcp_servers.oleafly]\nurl = "${url}"\nheaders = { Authorization = "Bearer ${bearer}" }`;
   const codex = [
     "[mcp_servers.oleafly]",
     'command = "npx"',
@@ -150,6 +169,7 @@ export function McpSection() {
   const [revealed, setRevealed] = useState(false);
   const [confirmRegen, setConfirmRegen] = useState(false);
   const [clientTab, setClientTab] = useState<McpClientTab>("claude-code");
+  const [onDemand, setOnDemand] = useState(false);
 
   const loadToken = useCallback(async (running: boolean) => {
     if (!running) {
@@ -330,8 +350,9 @@ export function McpSection() {
   const tokenForDisplay = token ? shownToken : "<token>";
   const tokenForCopy = token ?? "<token>";
 
-  const displaySnippets = buildSnippets(url, tokenForDisplay);
-  const copySnippets = buildSnippets(url, tokenForCopy);
+  const launch = onDemand && clientTab !== "grok";
+  const displaySnippets = buildSnippets(url, tokenForDisplay, launch);
+  const copySnippets = buildSnippets(url, tokenForCopy, launch);
 
   if (!cfg) {
     return (
@@ -594,6 +615,28 @@ export function McpSection() {
               {CLIENT_NAMES.grok}
             </TabsTrigger>
           </TabsList>
+          {clientTab !== "grok" && (
+            <RadioGroup
+              aria-label={t(($) => $.settings.mcp.section.clients.title)}
+              className="flex flex-wrap gap-x-4 text-xs"
+              value={launch ? "launch" : "http"}
+              onValueChange={(value) => setOnDemand(value === "launch")}
+            >
+              <label htmlFor="mcp-http" className="flex cursor-pointer items-center gap-2">
+                <RadioGroupItem id="mcp-http" value="http" />
+                {t(($) => $.settings.mcp.section.clients.running)}
+              </label>
+              <label htmlFor="mcp-launch" className="flex cursor-pointer items-center gap-2">
+                <RadioGroupItem id="mcp-launch" value="launch" />
+                {t(($) => $.settings.mcp.section.clients.launch)}
+              </label>
+            </RadioGroup>
+          )}
+          {launch && (
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {t(($) => $.settings.mcp.section.clients.launchHelp)}
+            </p>
+          )}
           <TabsContent value="claude-code">
             <Snippet
               title={CLIENT_NAMES["claude-code"]}
