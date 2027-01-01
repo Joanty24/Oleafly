@@ -14,6 +14,7 @@ const PING_TIMEOUT: Duration = Duration::from_secs(1);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_IN_FLIGHT: usize = 8;
+const SESSION: &str = "mcp-session-id";
 const LOOPBACK_PREFIX: &str = "http://127.0.0.1:";
 const PROJECT_CHECK_TTL: Duration = Duration::from_secs(1);
 
@@ -67,6 +68,8 @@ async fn post(
     target: &BridgeTarget,
     body: &Value,
     protocol: Option<&str>,
+    session: Option<&reqwest::header::HeaderValue>,
+    select: bool,
     timeout: Duration,
 ) -> Result<reqwest::Response, ()> {
     let mut request = client
@@ -82,6 +85,12 @@ async fn post(
     if let Some(protocol) = protocol {
         request = request.header("MCP-Protocol-Version", protocol);
     }
+    if let Some(session) = session {
+        request = request.header(SESSION, session);
+    }
+    if select {
+        request = request.header("x-oleafly-project-mode", "select");
+    }
     request.send().await.map_err(|_| ())
 }
 
@@ -90,7 +99,7 @@ pub async fn ping(target: &BridgeTarget, timeout: Duration) -> bool {
         return false;
     };
     let body = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"});
-    match post(&client, target, &body, None, timeout).await {
+    match post(&client, target, &body, None, None, false, timeout).await {
         Ok(response) if response.status().is_success() => response
             .json::<Value>()
             .await
@@ -136,7 +145,23 @@ pub(crate) async fn app_target(
         .hint("Open Oleafly once, turn on Enable MCP server in Settings › Integrations › Oleafly MCP, then reconnect your client."));
     }
     let marker = crate::daemon::paths::helper_paths(root).app_open;
-    if !crate::daemon::control::app_is_open(&marker) {
+    // Two clients can reach this point before either app has published its
+    // marker. Only the lock holder launches, the others wait for discovery.
+    let launch_lock = crate::daemon::lock::HelperLock::acquire(
+        &root.join("daemon/mcp-launch.lock"),
+        Duration::ZERO,
+    )
+    .map_err(|error| {
+        CliError::new(
+            ErrorKind::Io,
+            "mcp.launch_lock",
+            format!("Could not coordinate Oleafly startup: {error}"),
+        )
+    })?;
+    if launch_lock.is_some() && !crate::daemon::control::app_is_open(&marker) {
+        if let Some(target) = ready_target(root).await {
+            return Ok(target);
+        }
         start()?;
     }
     // A previous process may have left discovery data, and the next one may
@@ -162,12 +187,16 @@ pub(crate) async fn app_target(
 
 pub async fn app_project_id(target: &BridgeTarget) -> Option<String> {
     let client = client()?;
-    open_project_id(&client, target).await
+    open_project_id(&client, target, None).await
 }
 
-async fn open_project_id(client: &reqwest::Client, target: &BridgeTarget) -> Option<String> {
+async fn open_project_id(
+    client: &reqwest::Client,
+    target: &BridgeTarget,
+    session: Option<&reqwest::header::HeaderValue>,
+) -> Option<String> {
     let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "get_status", "arguments": {}}});
-    let response = post(client, target, &body, None, STATUS_TIMEOUT)
+    let response = post(client, target, &body, None, session, false, STATUS_TIMEOUT)
         .await
         .ok()?;
     if !response.status().is_success() {
@@ -219,6 +248,8 @@ struct Shared {
     data_root: std::path::PathBuf,
     target: Mutex<BridgeTarget>,
     protocol: Mutex<Option<String>>,
+    session: Mutex<Option<reqwest::header::HeaderValue>>,
+    select: bool,
     client: reqwest::Client,
     stdout: Mutex<tokio::io::Stdout>,
     expected_project: Option<String>,
@@ -247,7 +278,8 @@ impl Shared {
             return None;
         }
         let target = self.target().await;
-        match open_project_id(&self.client, &target).await {
+        let session = self.session.lock().await.clone();
+        match open_project_id(&self.client, &target, session.as_ref()).await {
             Some(open) if open == expected => {
                 *self.confirmed_at.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                     Some(std::time::Instant::now());
@@ -293,12 +325,15 @@ async fn forward_once(
     first_attempt: bool,
 ) -> Attempt {
     let protocol = shared.protocol.lock().await.clone();
+    let session = shared.session.lock().await.clone();
     let target = shared.target().await;
     let Ok(response) = post(
         &shared.client,
         &target,
         message,
         protocol.as_deref(),
+        session.as_ref(),
+        is_initialize && shared.select,
         REQUEST_TIMEOUT,
     )
     .await
@@ -306,6 +341,12 @@ async fn forward_once(
         return Attempt::Failed;
     };
     let status = response.status();
+    if status == reqwest::StatusCode::NOT_FOUND && session.is_some() {
+        if let Some(id) = message.get("id") {
+            write_line(&shared.stdout, &json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"Oleafly session expired. Reconnect and verify the project."}}).to_string()).await;
+        }
+        return Attempt::Delivered;
+    }
     if status == reqwest::StatusCode::UNAUTHORIZED && first_attempt {
         let Some(fresh) = discover(&shared.data_root) else {
             return Attempt::Failed;
@@ -318,6 +359,18 @@ async fn forward_once(
     }
     if !status.is_success() {
         return Attempt::Failed;
+    }
+    if is_initialize {
+        let issued = response.headers().get(SESSION).cloned();
+        if issued.is_none() && shared.select {
+            write_line(&shared.stdout, &json!({"jsonrpc":"2.0","id":message["id"],"error":{"code":-32000,"message":"Update the Oleafly desktop app to use isolated MCP project sessions."}}).to_string()).await;
+            return Attempt::Delivered;
+        }
+        *shared.session.lock().await = issued;
+        *shared
+            .confirmed_at
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
     let event_stream = response
         .headers()
@@ -344,7 +397,18 @@ async fn forward(shared: Arc<Shared>, message: Value) {
     let method = message.get("method").and_then(Value::as_str);
     let is_initialize = method == Some("initialize");
     if method == Some("tools/call") {
-        if let Some(refusal) = shared.project_refusal().await {
+        let switch = matches!(
+            message.pointer("/params/name").and_then(Value::as_str),
+            Some("open_project" | "open_overleaf_live")
+        );
+        let refusal = if switch && shared.expected_project.is_some() {
+            Some("This session is bound to the client's folder. Use --bridge launch to select another project.")
+        } else if shared.select && shared.session.lock().await.is_none() {
+            Some("Initialize an isolated Oleafly session before calling tools.")
+        } else {
+            shared.project_refusal().await
+        };
+        if let Some(refusal) = refusal {
             if let Some(id) = &id {
                 write_line(&shared.stdout, &tool_refused(id, refusal)).await;
             }
@@ -367,6 +431,7 @@ pub async fn serve_bridge(
     data_root: &Path,
     target: BridgeTarget,
     expected_project: Option<String>,
+    select: bool,
 ) -> Result<(), CliError> {
     let client = client().ok_or_else(|| {
         CliError::new(
@@ -379,6 +444,8 @@ pub async fn serve_bridge(
         data_root: data_root.to_path_buf(),
         target: Mutex::new(target),
         protocol: Mutex::new(None),
+        session: Mutex::new(None),
+        select,
         client,
         stdout: Mutex::new(tokio::io::stdout()),
         expected_project,
@@ -395,6 +462,15 @@ pub async fn serve_bridge(
                 continue;
             }
         };
+        if message["method"] == "initialize" {
+            // Install the HTTP session before processing pipelined messages.
+            if shared.session.lock().await.is_some() {
+                write_line(&shared.stdout, &json!({"jsonrpc":"2.0","id":message["id"],"error":{"code":-32600,"message":"MCP session already initialized."}}).to_string()).await;
+            } else {
+                forward(shared.clone(), message).await;
+            }
+            continue;
+        }
         let Ok(permit) = slots.clone().acquire_owned().await else {
             break;
         };
@@ -406,6 +482,17 @@ pub async fn serve_bridge(
         while tasks.try_join_next().is_some() {}
     }
     while tasks.join_next().await.is_some() {}
+    if let Some(id) = shared.session.lock().await.take() {
+        let target = shared.target().await;
+        let _ = shared
+            .client
+            .delete(&target.url)
+            .bearer_auth(target.token.as_str())
+            .header(SESSION, id)
+            .timeout(PING_TIMEOUT)
+            .send()
+            .await;
+    }
     Ok(())
 }
 
@@ -518,6 +605,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn concurrent_launches_start_only_one_desktop() {
+        let data = tempfile::tempdir().unwrap();
+        let root = data.path();
+        std::fs::write(root.join("config.json"), r#"{"mcp_enabled":true}"#).unwrap();
+        let starts = std::cell::Cell::new(0);
+        let launch = || {
+            starts.set(starts.get() + 1);
+            Ok(())
+        };
+        let timeout = Duration::from_millis(50);
+        let (a, b) = tokio::join!(
+            app_target(root, true, launch, timeout),
+            app_target(root, true, launch, timeout)
+        );
+        assert!(a.is_err() && b.is_err());
+        assert_eq!(starts.get(), 1);
+    }
+
+    #[tokio::test]
     async fn launch_respects_disabled_mcp_and_never_falls_back_to_headless() {
         let data = tempfile::tempdir().unwrap();
         let root = data.path();
@@ -593,6 +699,8 @@ mod tests {
                 token: Zeroizing::new("t".into()),
             }),
             protocol: Mutex::new(None),
+            session: Mutex::new(None),
+            select: false,
             client: client().unwrap(),
             stdout: Mutex::new(tokio::io::stdout()),
             expected_project: expected_project.map(str::to_owned),

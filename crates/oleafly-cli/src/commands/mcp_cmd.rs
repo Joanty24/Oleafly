@@ -19,9 +19,9 @@ pub enum BridgeMode {
     /// Use the app if this folder is open there with MCP enabled. Otherwise read and compile the folder directly
     #[default]
     Auto,
-    /// Use the running app's active project. Fail if its MCP server is unavailable
+    /// Start with the running app's project and keep this session's selection independent
     Always,
-    /// Use the app's active project. Requires MCP enabled in Settings. Starts the app in the background with no project if needed
+    /// Start the app in the background if needed and choose a project for this session. Requires MCP enabled in Settings
     Launch,
     /// Read and compile the folder directly, even when the app is running
     Never,
@@ -118,7 +118,7 @@ async fn run_server(ctx: &Context, mode: BridgeMode) -> Result<Outcome, CliError
                 Duration::from_secs(20),
             )
             .await?;
-            bridge::serve_bridge(data_root, target, None).await?;
+            bridge::serve_bridge(data_root, target, None, mode == BridgeMode::Launch).await?;
             return Ok(Outcome::printed());
         }
         BridgeMode::Auto => {
@@ -131,7 +131,7 @@ async fn run_server(ctx: &Context, mode: BridgeMode) -> Result<Outcome, CliError
                     .map(|identity| identity.id().to_string());
                 let open = bridge::app_project_id(&target).await;
                 if open.is_some() && open == ours {
-                    bridge::serve_bridge(data_root, target, open).await?;
+                    bridge::serve_bridge(data_root, target, open, false).await?;
                     return Ok(Outcome::printed());
                 }
                 if let (Some(_), Some(root)) = (open, root) {
