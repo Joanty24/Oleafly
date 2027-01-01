@@ -325,9 +325,15 @@ which project you want the client to control.
 | `always` | Use the app's active project. Fail if the desktop server is unavailable. |
 | `launch` | Like `always`, but start the app in the background if needed and wait up to 20 seconds for its server. |
 
+When serving a folder directly, `get_status` reports its path as
+`project_root`. A folder can be read and built even if it has no library
+ID (`project_id` is null).
+
 Enable the [desktop MCP server](mcp.md) once before using `launch`. The app
-starts without opening a folder or restoring windows. Use `list_projects` and
-`open_project` to choose a library project. Approvals still apply. The app
+starts without opening a folder or restoring windows. Check `get_status`
+and [choose a project](mcp.md#check-the-connection-and-choose-a-project)
+if necessary. Both `always` and `launch` use the shared desktop project
+even when you pass `--project`. Approvals still apply. The app
 stays available from the tray until you quit. Starting it this way leaves
 the login item unchanged.
 

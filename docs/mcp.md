@@ -8,32 +8,21 @@ Oleafly can also be the client. Settings → AI Assistant → MCP lists the MCP 
 
 ## Choose how Oleafly starts
 
-For reading, searching and compiling a folder, install the [terminal
-command](cli.md) and let your MCP client run `oleafly mcp`. This works with
-the app closed. The default mode uses the app's tools when the same project
-is already open there with MCP enabled. Use `--bridge never` to always work
-directly on the folder.
+| What you want | Set up once | When the client connects |
+|---|---|---|
+| Read, search and compile the current folder | Install the [terminal command](cli.md) and configure your client to run `oleafly mcp`. | Works with the app closed. If the same project is already open with MCP enabled, the client uses the desktop tools. Use `--bridge never` to stay in the folder. |
+| Choose a library project and use the desktop tools on demand | Enable the desktop server, install the terminal command and copy the **Start on demand** setup below. | `oleafly mcp --bridge launch` reuses Oleafly or starts it in the background. It waits up to 20 seconds and leaves sign-in settings unchanged. |
+| Keep the desktop server ready for an HTTP client | Enable the desktop server and **Start Oleafly at sign-in**. Copy the **Already running (HTTP)** setup. | Oleafly starts when you sign in. HTTP alone cannot start a stopped app. |
 
-For the full set of tools, enable the desktop server once as described below.
-Then choose either or both options.
-
-- To start the app **at sign-in**, turn on **Start Oleafly at sign-in** in
-  the same settings. Oleafly starts in the background when you sign in to your
-  desktop. This works for clients that connect directly to the HTTP endpoint.
-- To start the app **on demand**, have your client run
-  `oleafly mcp --bridge launch` over stdio. This reuses the running server
-  or starts the app in the background and waits up to 20 seconds for it.
-  It leaves sign-in settings unchanged.
-  A direct HTTP connection cannot start a stopped app.
-
-A background launch opens no folder and skips session restore. Check
-`get_status` first. Use `list_projects` and `open_project` to choose a project
-from your library. If Oleafly was already running, the bridge uses its current
-project, which can differ from the client's working directory.
+You can combine sign-in and on-demand startup. Starting in the background
+skips session restore and opens no folder. If the app is already running,
+the client shares the active desktop project, even when its working directory
+is different.
 
 Closing the last window keeps the app running when sign-in is enabled or the
-app was started on demand. Open Oleafly from the tray or menu bar to review
-approvals, or launch it normally if your desktop has no tray. Choose **Quit**
+app was started on demand. A pending approval brings the hidden window back.
+You can also open Oleafly from the tray or menu bar, or launch it normally
+if your desktop has no tray. Choose **Quit**
 to stop the server. Disabling MCP also clears its sign-in preference. Quick
 capture can still keep the app running through the same login item.
 
@@ -51,20 +40,50 @@ Oleafly prefers port `5323` (`http://127.0.0.1:5323/mcp`). If it is unavailable,
 
 ## Connect your client
 
-If you use the terminal command, the bridge discovers the local URL and token
-automatically. For a direct HTTP connection, copy the live URL from Settings
-because the selected port may differ from `5323`. Replace `<token>` with the
-bearer token from Settings (Reveal / Copy).
+Under **Connect your apps**, select your client. The connection choice
+changes the example only. Copy the example into the client's configuration
+and reconnect. Replace any previous `oleafly` entry to avoid duplicates.
+
+- **Start on demand** uses the terminal command and finds the URL and token
+  automatically. If the client cannot find `oleafly`, use
+  [`mcp config`](cli.md#oleafly-mcp) with `--scope user --bridge launch`
+  to print a setup with the full executable path.
+- **Already running (HTTP)** uses the live URL and bearer token from
+  Settings. In the examples below replace `<token>` and check the port,
+  which can differ from `5323`.
 
 ### Claude Code
+
+Run one command in a terminal. To start on demand, use
+
+```bash
+claude mcp add --scope user oleafly -- oleafly mcp --bridge launch
+```
+
+For an already running server, use
 
 ```bash
 claude mcp add --transport http oleafly http://127.0.0.1:5323/mcp --header "Authorization: Bearer <token>"
 ```
 
+### Claude Desktop and Cursor on demand
+
+Add this entry to `claude_desktop_config.json` or `.cursor/mcp.json`.
+
+```json
+{
+  "mcpServers": {
+    "oleafly": {
+      "command": "oleafly",
+      "args": ["mcp", "--bridge", "launch"]
+    }
+  }
+}
+```
+
 ### Claude Desktop
 
-Add to `claude_desktop_config.json` (stdio bridge via `mcp-remote`, because Desktop prefers stdio):
+For an already running server, add this entry to `claude_desktop_config.json`.
 
 ```json
 {
@@ -87,7 +106,7 @@ Add to `claude_desktop_config.json` (stdio bridge via `mcp-remote`, because Desk
 
 ### Cursor / VS Code
 
-In `.cursor/mcp.json` (or your client's MCP config):
+For an already running server, use this entry in `.cursor/mcp.json` or your client's MCP config.
 
 ```json
 {
@@ -112,6 +131,7 @@ With the terminal command on your PATH, use this entry in
 command = "oleafly"
 args = ["mcp", "--bridge", "launch"]
 startup_timeout_sec = 30
+tool_timeout_sec = 300
 ```
 
 For the standalone folder tools, use `args = ["mcp", "--bridge", "never"]`.
@@ -139,24 +159,43 @@ headers = { Authorization = "Bearer <token>" }
 
 The `mcp.json` file next to your Oleafly data (shown in Settings) contains the same URL and token if you prefer to script your setup. It is written only while the server is running (mode `0600` on Unix) and deleted when the server stops. Treat it like any other local secret.
 
+## Check the connection and choose a project
+
+Try asking your agent “Which Oleafly project is active? If none is open,
+show me my library and wait for me to choose.” A successful connection can
+have no active project.
+
+1. Call `get_status`. If it returns `project_root`, you are working directly
+   in that folder. A null `project_id` is normal here. Check the path and
+   use `project_map` or `compile`. The remaining steps apply to the desktop
+   server only.
+2. On desktop, continue if the intended project is already active. If
+   `project_id` is null or points to another project, call `list_projects`.
+   Ask the user when the target is ambiguous. If the library is empty, ask
+   them to open or create a project in Oleafly.
+3. Use the returned `id` as `project_id` in `open_project`, for example
+   `{"project_id":"my-paper"}`. This switches the shared project and may
+   require approval. In read-only mode the user opens the project instead.
+4. Verify the selection with `get_status` before editing or compiling.
+   File tools work on the active project and take project-relative paths.
+
 ## What the tools can do
 
 The MCP tool list is registered from the same tool objects as the in-app
 assistant, so names, descriptions, and schemas stay in lockstep. File reads,
 listing, and search execute in Rust. File writes, replacement, creation,
 renaming, and deletion use the renderer coordinator while a window is active so
-dirty editor buffers cannot overwrite an external change. After the renderer
-disconnects, writes, replacements, creates, and renames can execute natively
-when the approval policy allows them. Deletion always requires a connected
-window.
+dirty editor buffers cannot overwrite an external change. A window hidden
+in the tray can still handle these requests. If the renderer disconnects,
+only native read tools remain available.
 
 ### Orientation
 
 | Tool | What it does |
 |---|---|
-| `get_status` | Oleafly version, open project, its document engine (LaTeX, Typst or Markdown), main document, last compile status, and `failure_reason` when that compile failed or couldn't run |
+| `get_status` | Oleafly version, project, engine, main document, last compile status and any `failure_reason`. With no active project it returns `project_id: null` and a `next_step`. |
 | `list_projects` | Projects in your library (id and name) |
-| `open_project` | Open a project by id so other tools target it |
+| `open_project` | Open a project by id so other tools target it. Unavailable in read-only mode. |
 | `list_files` | Project file tree |
 | `project_map` | Outline, labels, citations, macros, input graph, unresolved refs |
 | `search_project` | Search text in the current project |
@@ -295,6 +334,8 @@ A cloud chat service cannot reach `127.0.0.1` on your machine. Use **Claude Desk
 
 | Symptom | What to try |
 |---|---|
+| No `list_projects` tool | Check `get_status`. If it returns `project_root`, the client is serving a folder directly. Use `--bridge launch` for the desktop library. |
+| No `open_project` tool but `list_projects` works | In read-only mode, open the project yourself in Oleafly and ask the client to check `get_status` again. |
 | Empty tool list right after launch | The app registers tools a moment after startup. Retry `tools/list`. |
 | Port changed from `5323` | The preferred port was unavailable, so Oleafly selected a free one. Copy the live URL from Settings. |
 | HTTP 401 | Token mismatch (e.g. after Regenerate). Copy the new token into the client. |
