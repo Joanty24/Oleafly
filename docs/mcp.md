@@ -6,7 +6,38 @@ This is useful when you already have a Claude (or similar) subscription and want
 
 Oleafly can also be the client. Settings → AI Assistant → MCP lists the MCP servers the assistant can use. Add one by hand, bring in the ones you already use with **Import from other tools**, or search the official MCP registry with **Browse registry**. alphaXiv connects from Settings → Integrations with an API key, and the assistant asks you before each alphaXiv call.
 
-## Enable it
+## Choose how Oleafly starts
+
+For reading, searching and compiling a folder, install the [terminal
+command](cli.md) and let your MCP client run `oleafly mcp`. This works with
+the app closed. The default mode uses the app's tools when the same project
+is already open there with MCP enabled. Use `--bridge never` to always work
+directly on the folder.
+
+For the full set of tools, enable the desktop server once as described below.
+Then choose either or both options.
+
+- To start the app **at sign-in**, turn on **Start Oleafly at sign-in** in
+  the same settings. Oleafly starts in the background when you sign in to your
+  desktop. This works for clients that connect directly to the HTTP endpoint.
+- To start the app **on demand**, have your client run
+  `oleafly mcp --bridge launch` over stdio. This reuses the running server
+  or starts the app in the background and waits up to 20 seconds for it.
+  It leaves sign-in settings unchanged.
+  A direct HTTP connection cannot start a stopped app.
+
+A background launch opens no folder and skips session restore. Check
+`get_status` first. Use `list_projects` and `open_project` to choose a project
+from your library. If Oleafly was already running, the bridge uses its current
+project, which can differ from the client's working directory.
+
+Closing the last window keeps the app running when sign-in is enabled or the
+app was started on demand. Open Oleafly from the tray or menu bar to review
+approvals, or launch it normally if your desktop has no tray. Choose **Quit**
+to stop the server. Disabling MCP also clears its sign-in preference. Quick
+capture can still keep the app running through the same login item.
+
+## Enable the desktop server
 
 1. Open **Settings → Integrations → Oleafly MCP**.
 2. Toggle **Enable MCP server** on.
@@ -20,7 +51,10 @@ Oleafly prefers port `5323` (`http://127.0.0.1:5323/mcp`). If it is unavailable,
 
 ## Connect your client
 
-Settings shows copy-paste snippets for common clients. Copy the live URL because the selected port may differ from `5323`, then replace `<token>` with the bearer token from Settings (Reveal / Copy).
+If you use the terminal command, the bridge discovers the local URL and token
+automatically. For a direct HTTP connection, copy the live URL from Settings
+because the selected port may differ from `5323`. Replace `<token>` with the
+bearer token from Settings (Reveal / Copy).
 
 ### Claude Code
 
@@ -70,7 +104,22 @@ In `.cursor/mcp.json` (or your client's MCP config):
 
 ### Codex CLI
 
-In `~/.codex/config.toml`:
+With the terminal command on your PATH, use this entry in
+`~/.codex/config.toml` for the full desktop tools on demand.
+
+```toml
+[mcp_servers.oleafly]
+command = "oleafly"
+args = ["mcp", "--bridge", "launch"]
+startup_timeout_sec = 30
+```
+
+For the standalone folder tools, use `args = ["mcp", "--bridge", "never"]`.
+Run `oleafly mcp config --client codex --scope user --bridge launch` to print
+an entry with the full executable path. Restart the client after editing its
+configuration.
+
+Alternatively, connect to an already running HTTP server.
 
 ```toml
 [mcp_servers.oleafly]
@@ -252,8 +301,9 @@ A cloud chat service cannot reach `127.0.0.1` on your machine. Use **Claude Desk
 | HTTP 403 | Client sent an `Origin` header or a non-loopback `Host`. Use a native MCP client, not a browser tab. |
 | Call timed out | Each tool call waits up to **5 minutes** (300 s) for compiles or for you to click Approve. Approve or reject pending cards, or retry. A compile can take longer, up to an hour for a Quarto or Calepin notebook. It keeps running in Oleafly after the call times out, and tools that need the Oleafly window wait behind it, so let it finish before you retry. |
 | Tool requires an active window | The tool mutates state or needs UI context. Open an Oleafly window and retry. Only bounded read-only file tools remain available without the renderer. |
-| Cannot connect | The Oleafly application process must be running with MCP enabled. The server does not run after the application quits. |
+| Cannot connect to the desktop server | Check **Enable MCP server**. For automatic startup, use the sign-in option or configure a stdio client with `--bridge launch`. Allow at least 30 seconds for client startup. |
+| Sign-in is unavailable | Use an installed desktop build. Development builds, isolated data directories and Flatpak do not register a login item. |
 
 ## Non-goals (for now)
 
-MCP resources, prompts, SSE push notifications, per-tool enable toggles, multi-window routing, tunnel support, and a bundled stdio binary are not in this release.
+MCP resources, prompts, SSE push notifications, per-tool enable toggles, multi-window routing and tunnel support are not in this release.

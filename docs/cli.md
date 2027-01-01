@@ -307,17 +307,29 @@ load, and `skills path` prints where they are.
 ### `oleafly mcp`
 
 ```bash
-oleafly mcp [--bridge auto|always|never]
-oleafly mcp config --client CLIENT [--scope project|user] [--command PATH] [--name NAME]
+oleafly mcp [--bridge auto|always|launch|never]
+oleafly mcp config --client CLIENT [--bridge auto|always|launch|never]
+                   [--scope project|user] [--command PATH] [--name NAME]
                    [--write] [--yes]
 ```
 
 `oleafly mcp` is an MCP server on stdio. On its own it offers read tools
 (project status, the project map and context, files, search, logs, the
-doctor report, citation lookup) and `compile`. When the app has the project
-open, it bridges to the app's own MCP server instead, so you get the app's
-tools and its approval prompts (`--bridge always` requires the app,
-`--bridge never` never uses it).
+doctor report, citation lookup) and `compile`. Choose a mode according to
+which project you want the client to control.
+
+| `--bridge` | Project and startup behavior |
+| --- | --- |
+| `auto` (default) | Use the desktop server if it has this project open. Otherwise serve the folder directly. |
+| `never` | Serve the folder directly, even when the desktop app is running. |
+| `always` | Use the app's active project. Fail if the desktop server is unavailable. |
+| `launch` | Like `always`, but start the app in the background if needed and wait up to 20 seconds for its server. |
+
+Enable the [desktop MCP server](mcp.md) once before using `launch`. The app
+starts without opening a folder or restoring windows. Use `list_projects` and
+`open_project` to choose a library project. Approvals still apply. The app
+stays available from the tray until you quit. Starting it this way leaves
+the login item unchanged.
 
 `mcp config` prints the entry for `claude-code`, `claude-desktop`, `codex`,
 `cursor` or `gemini`, and with `--write` adds it to that client's settings
@@ -332,6 +344,8 @@ refused.
 
 ```bash
 oleafly mcp config --client claude-code --write
+oleafly mcp config --client codex --scope user --bridge launch
+oleafly mcp config --client cursor --bridge never
 ```
 
 Each release also carries `oleafly.mcpb`, a Claude Desktop extension. Open it
