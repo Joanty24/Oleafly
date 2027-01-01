@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Each desktop MCP connection keeps its own project. Agents can edit and compile different projects at the same time. Custom HTTP clients must return the `Mcp-Session-Id` header from `initialize` with tool calls.
+
 - Keep the desktop MCP server available without opening Oleafly by hand. Turn on Start Oleafly at sign-in in Settings > Integrations > Oleafly MCP, or let your client run `oleafly mcp --bridge launch` to start the app in the background when needed. Use the tray or menu bar to review requests or quit.
 
 - Send every open PDF annotation in a section to the assistant at once. Each section in the Annotations list has a send button that shows how many will go, subsections included, and a box that ticks or unticks them all. (#620)

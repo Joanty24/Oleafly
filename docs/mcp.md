@@ -161,23 +161,51 @@ The `mcp.json` file next to your Oleafly data (shown in Settings) contains the s
 
 ## Check the connection and choose a project
 
-Try asking your agent “Which Oleafly project is active? If none is open,
+Try asking your agent “Which Oleafly project have you selected? If none is selected,
 show me my library and wait for me to choose.” A successful connection can
-have no active project.
+have no selected project.
 
 1. Call `get_status`. If it returns `project_root`, you are working directly
    in that folder. A null `project_id` is normal here. Check the path and
    use `project_map` or `compile`. The remaining steps apply to the desktop
    server only.
-2. On desktop, continue if the intended project is already active. If
+2. On desktop, continue if the intended project is already selected. If
    `project_id` is null or points to another project, call `list_projects`.
    Ask the user when the target is ambiguous. If the library is empty, ask
    them to open or create a project in Oleafly.
 3. Use the returned `id` as `project_id` in `open_project`, for example
-   `{"project_id":"my-paper"}`. This switches the shared project and may
-   require approval. In read-only mode the user opens the project instead.
+   `{"project_id":"my-paper"}`. This selects the project for this connection
+   and may require approval. In read-only mode ask the user to open the
+   project in Oleafly, then reconnect.
 4. Verify the selection with `get_status` before editing or compiling.
-   File tools work on the active project and take project-relative paths.
+   File tools take paths relative to the selected project.
+
+### Working with multiple agents
+
+Give each agent its own MCP connection. For example, start two clients with
+`oleafly mcp --bridge launch`. In one, select the thesis. In the other,
+select the paper. Both can now edit `main.tex` and compile at the same time.
+Switching focus or selecting another project in one client leaves the other
+client's selection alone. Agents sharing one MCP connection share its selection.
+
+- With `launch`, choose a project even if Oleafly is already running. A
+  direct HTTP connection, `--bridge always` or a read-only session starts
+  with the project reported by the desktop server at connection time, if any.
+- Oleafly reuses the project's editor or opens a separate window. Background
+  windows stay hidden until needed for approval. Selecting the **same**
+  project in two clients gives both access to the same files and editor.
+  The library, Notes and app preferences are still shared.
+- Wait for pending calls to finish before changing a connection's project.
+  A declined or failed selection leaves the previous selection in place.
+  If the project closes, calls stop until it is open again. Check
+  `get_status` before retrying an edit.
+
+For custom HTTP clients, keep the `Mcp-Session-Id` response header from
+`initialize` and send it with subsequent requests alongside the bearer
+token. Send `DELETE` to the same URL with both headers when finished.
+The CLI handles this automatically. A missing session on a project tool
+returns HTTP 400. An expired session returns HTTP 404. Initialize a new
+session and check the selection again.
 
 ## What the tools can do
 
@@ -193,9 +221,9 @@ only native read tools remain available.
 
 | Tool | What it does |
 |---|---|
-| `get_status` | Oleafly version, project, engine, main document, last compile status and any `failure_reason`. With no active project it returns `project_id: null` and a `next_step`. |
+| `get_status` | Oleafly version, selected project, engine, main document, last compile status and any `failure_reason`. With no available project it returns `project_id: null` and a `next_step`. |
 | `list_projects` | Projects in your library (id and name) |
-| `open_project` | Open a project by id so other tools target it. Unavailable in read-only mode. |
+| `open_project` | Select a project by id for this connection. Unavailable in read-only mode. |
 | `list_files` | Project file tree |
 | `project_map` | Outline, labels, citations, macros, input graph, unresolved refs |
 | `search_project` | Search text in the current project |
@@ -324,7 +352,7 @@ Your MCP client (Claude Desktop, Claude Code, and others) already asks you to ap
   webview. Only Settings connection info exposes it while the server is
   running.
 - **Localhost only**: bind address is `127.0.0.1`. Requests with a browser `Origin` header are rejected, and `Host` must be loopback.
-- **No arbitrary paths**: native tools accept only project-relative paths inside the project last reported by the app. Calls cannot supply another project ID, and the backend never guesses from other library projects.
+- **Project paths** are relative to the connection's selected project. File tools cannot override the selection by passing a different project ID.
 
 ### Why claude.ai in the browser cannot connect
 
@@ -335,7 +363,7 @@ A cloud chat service cannot reach `127.0.0.1` on your machine. Use **Claude Desk
 | Symptom | What to try |
 |---|---|
 | No `list_projects` tool | Check `get_status`. If it returns `project_root`, the client is serving a folder directly. Use `--bridge launch` for the desktop library. |
-| No `open_project` tool but `list_projects` works | In read-only mode, open the project yourself in Oleafly and ask the client to check `get_status` again. |
+| No `open_project` tool but `list_projects` works | In read-only mode, open the project yourself in Oleafly, reconnect and check `get_status`. |
 | Empty tool list right after launch | The app registers tools a moment after startup. Retry `tools/list`. |
 | Port changed from `5323` | The preferred port was unavailable, so Oleafly selected a free one. Copy the live URL from Settings. |
 | HTTP 401 | Token mismatch (e.g. after Regenerate). Copy the new token into the client. |

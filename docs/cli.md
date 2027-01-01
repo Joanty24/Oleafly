@@ -320,10 +320,10 @@ which project you want the client to control.
 
 | `--bridge` | Project and startup behavior |
 | --- | --- |
-| `auto` (default) | Use the desktop server if it has this project open. Otherwise serve the folder directly. |
+| `auto` (default) | Stay on this folder. Use the desktop server when its project matches, otherwise serve the folder directly. |
 | `never` | Serve the folder directly, even when the desktop app is running. |
-| `always` | Use the app's active project. Fail if the desktop server is unavailable. |
-| `launch` | Like `always`, but start the app in the background if needed and wait up to 20 seconds for its server. |
+| `always` | Start with the project reported by the running desktop server. Fail if the server is unavailable. |
+| `launch` | Choose a project for this connection. Start the app in the background if needed and wait up to 20 seconds for its server. |
 
 When serving a folder directly, `get_status` reports its path as
 `project_root`. A folder can be read and built even if it has no library
@@ -332,8 +332,9 @@ ID (`project_id` is null).
 Enable the [desktop MCP server](mcp.md) once before using `launch`. The app
 starts without opening a folder or restoring windows. Check `get_status`
 and [choose a project](mcp.md#check-the-connection-and-choose-a-project)
-if necessary. Both `always` and `launch` use the shared desktop project
-even when you pass `--project`. Approvals still apply. The app
+for each agent. Both `always` and `launch` keep an independent selection
+per connection and ignore `--project`. In read-only mode both start with
+the desktop server's project. Approvals still apply. The app
 stays available from the tray until you quit. Starting it this way leaves
 the login item unchanged.
 
