@@ -1732,12 +1732,13 @@ export async function openOleaflyMcpSettings(page: Page) {
 export interface McpConnection {
   url: string;
   token: string;
+  session?: string;
 }
 
 export type McpReply = Record<string, unknown>;
 
 export async function startMcpServer(page: Page, policy = "trust"): Promise<McpConnection> {
-  return page.evaluate<McpConnection>(`(async () => {
+  const connection = await page.evaluate<McpConnection>(`(async () => {
     const { getConfig, mcpConnectionInfo, mcpSetEnabled, setConfig } = await import("/src/lib/tauri.ts");
     const cfg = await getConfig();
     await setConfig({ ...cfg, mcp_approval_policy: ${JSON.stringify(policy)}, mcp_read_only: false });
@@ -1747,6 +1748,11 @@ export async function startMcpServer(page: Page, policy = "trust"): Promise<McpC
     await refreshMcpRegistry();
     return await mcpConnectionInfo();
   })()`);
+  await mcpRequest(connection, "initialize", {
+    protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "1" },
+  });
+  await mcpPost(connection, { jsonrpc: "2.0", method: "notifications/initialized" });
+  return connection;
 }
 
 export async function mcpPost(connection: McpConnection, body: object): Promise<{ status: number; json: McpReply | null }> {
@@ -1756,9 +1762,12 @@ export async function mcpPost(connection: McpConnection, body: object): Promise<
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
       authorization: `Bearer ${connection.token}`,
+      ...(connection.session ? { "Mcp-Session-Id": connection.session } : {}),
     },
     body: JSON.stringify(body),
   });
+  const session = response.headers.get("mcp-session-id");
+  if (session) connection.session = session;
   const text = response.status === 202 ? "" : await response.text();
   if (!text) return { status: response.status, json: null };
   try {

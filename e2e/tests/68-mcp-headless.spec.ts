@@ -3,7 +3,9 @@ import {
   createBlankProject,
   editorSource,
   type McpConnection,
+  mcpPost,
   mcpRequest,
+  mcpToolCall,
   mcpToolText,
   openProject,
   startMcpServer,
@@ -276,5 +278,44 @@ test.describe("MCP without the webview", () => {
     const names = JSON.stringify(payload);
     expect(names).toContain("read_file");
     expect(names).toContain("compile");
+  });
+
+  test("two agents can edit the same relative path in different projects", async ({ tauriPage }) => {
+    const first = connection;
+    const second: McpConnection = { url: first.url, token: first.token };
+    await mcpRequest(second, "initialize", {
+      protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "second", version: "1" },
+    });
+    await mcpPost(second, { jsonrpc: "2.0", method: "notifications/initialized" });
+    expect(second.session).toBeTruthy();
+    expect(second.session).not.toEqual(first.session);
+    const status = async (client: McpConnection) => (await mcpToolCall(client, "get_status", {})).project_id;
+    const original = await status(first);
+    expect(original).toBeTruthy();
+    const other = await tauriPage.evaluate<string>(`
+      import("/src/lib/tauri.ts").then(({ createProject }) => createProject("Second MCP project"))
+    `);
+    expect(await mcpToolCall(second, "open_project", { project_id: other })).toMatchObject({ success: true });
+    const path = "agent.tex";
+    await Promise.all([
+      mcpToolCall(first, "write_file", { path, content: "FIRST\n" }),
+      mcpToolCall(second, "write_file", { path, content: "SECOND\n" }),
+    ]);
+    const read = async (client: McpConnection) => mcpToolText(await mcpRequest(client, "tools/call", {
+      name: "read_file", arguments: { path },
+    }));
+    expect(await Promise.all([read(first), read(second)])).toEqual([
+      expect.stringContaining("FIRST"), expect.stringContaining("SECOND"),
+    ]);
+    await mcpToolCall(second, "open_project", { project_id: "missing-project" });
+    expect(await Promise.all([status(first), status(second)])).toEqual([original, other]);
+    const closed = await fetch(second.url, {
+      method: "DELETE", headers: { authorization: `Bearer ${second.token}`, "Mcp-Session-Id": second.session! },
+    });
+    expect(closed.status).toBe(204);
+    const request = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_file", arguments: { path } } };
+    expect((await mcpPost(second, request)).status).toBe(404);
+    expect((await mcpPost({ url: first.url, token: first.token }, request)).status).toBe(400);
+    expect(await read(first)).toContain("FIRST");
   });
 });
