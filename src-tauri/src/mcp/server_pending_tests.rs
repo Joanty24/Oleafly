@@ -19,12 +19,12 @@ fn forwarded_pending_calls_are_capped_and_cancel_safe() {
     let mut registrations = Vec::new();
     for _ in 0..MAX_PENDING_FORWARD_CALLS {
         registrations.push(
-            register_pending(&state, 3, 30, |_| Ok(()), None)
+            register_pending(&state, 3, 30, "main", |_| Ok(()), None)
                 .expect("registration within pending bound"),
         );
     }
     assert_eq!(lock_pending(&state).len(), MAX_PENDING_FORWARD_CALLS);
-    assert!(register_pending(&state, 3, 30, |_| Ok(()), None).is_err());
+    assert!(register_pending(&state, 3, 30, "main", |_| Ok(()), None).is_err());
 
     registrations.pop();
     assert_eq!(
@@ -32,8 +32,20 @@ fn forwarded_pending_calls_are_capped_and_cancel_safe() {
         MAX_PENDING_FORWARD_CALLS - 1,
         "dropping a request must remove its abandoned pending call"
     );
-    assert!(register_pending(&state, 2, 30, |_| Ok(()), None).is_err());
-    assert!(register_pending(&state, 3, 29, |_| Ok(()), None).is_err());
+    assert!(register_pending(&state, 2, 30, "main", |_| Ok(()), None).is_err());
+    assert!(register_pending(&state, 3, 29, "main", |_| Ok(()), None).is_err());
+}
+
+#[test]
+fn closing_a_project_only_interrupts_its_own_requests() {
+    let state = McpState::default();
+    state.epoch.store(12, Ordering::Release);
+    activate_test_renderer(&state, 120);
+    let (mut a, _a) = register_pending(&state, 12, 120, "main", |_| Ok(()), None).unwrap();
+    let (_b, b) = register_pending(&state, 12, 120, "project-2", |_| Ok(()), None).unwrap();
+    super::window_closed(&state, "main");
+    assert!(matches!(a.try_recv(), Ok(PendingReply::WindowClosed)));
+    assert!(take_pending_result(&state, b.call_id, 120, "project-2").is_some());
 }
 
 #[test]
@@ -42,11 +54,12 @@ fn renderer_results_cannot_cross_session_or_epoch_boundaries() {
     state.epoch.store(12, Ordering::Release);
     activate_test_renderer(&state, 120);
     let (mut receiver, registration) =
-        register_pending(&state, 12, 120, |_| Ok(()), None).expect("pending call");
+        register_pending(&state, 12, 120, "main", |_| Ok(()), None).expect("pending call");
 
-    assert!(take_pending_result(&state, registration.call_id, 119).is_none());
+    assert!(take_pending_result(&state, registration.call_id, 119, "main").is_none());
+    assert!(take_pending_result(&state, registration.call_id, 120, "project-2").is_none());
     assert_eq!(lock_pending(&state).len(), 1);
-    let call = take_pending_result(&state, registration.call_id, 120)
+    let call = take_pending_result(&state, registration.call_id, 120, "main")
         .expect("matching renderer may answer");
     let _ = call
         .sender
@@ -59,9 +72,9 @@ fn renderer_results_cannot_cross_session_or_epoch_boundaries() {
     assert!(lock_pending(&state).is_empty());
 
     let (_receiver, registration) =
-        register_pending(&state, 12, 120, |_| Ok(()), None).expect("second pending call");
+        register_pending(&state, 12, 120, "main", |_| Ok(()), None).expect("second pending call");
     state.epoch.store(13, Ordering::Release);
-    assert!(take_pending_result(&state, registration.call_id, 120).is_none());
+    assert!(take_pending_result(&state, registration.call_id, 120, "main").is_none());
 }
 
 #[test]
@@ -109,6 +122,7 @@ fn cancellation_registration<'a>(
         state,
         6,
         60,
+        "main",
         |_| Ok(()),
         Some(Box::new(move |call_id, epoch, reason| {
             events
@@ -132,6 +146,7 @@ fn lifecycle_invalidation_does_not_emit_redundant_per_call_cancellation() {
         &state,
         8,
         80,
+        "main",
         |_| Ok(()),
         Some(Box::new(move |_, _, _| {
             *captured
@@ -160,7 +175,7 @@ fn epoch_invalidation_emits_before_waking_pending_calls() {
     state.epoch.store(9, Ordering::Release);
     activate_test_renderer(&state, 90);
     let (mut receiver, _registration) =
-        register_pending(&state, 9, 90, |_| Ok(()), None).expect("pending registration");
+        register_pending(&state, 9, 90, "main", |_| Ok(()), None).expect("pending registration");
     let (revoked, next) = invalidate_pending(&state, PendingInterruption::Revoked, |event_epoch| {
         assert_eq!(event_epoch, 9);
         assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
@@ -176,9 +191,11 @@ fn stop_invalidation_fails_every_pending_call() {
     state.epoch.store(4, Ordering::Release);
     activate_test_renderer(&state, 40);
     let (mut first, _first_registration) =
-        register_pending(&state, 4, 40, |_| Ok(()), None).expect("first pending registration");
+        register_pending(&state, 4, 40, "main", |_| Ok(()), None)
+            .expect("first pending registration");
     let (mut second, _second_registration) =
-        register_pending(&state, 4, 40, |_| Ok(()), None).expect("second pending registration");
+        register_pending(&state, 4, 40, "main", |_| Ok(()), None)
+            .expect("second pending registration");
 
     invalidate_pending(&state, PendingInterruption::ServerStopped, |_| {});
     assert!(matches!(first.try_recv(), Ok(PendingReply::ServerStopped)));
@@ -205,7 +222,7 @@ fn delivered(result: Value) -> Value {
     state.epoch.store(5, Ordering::Release);
     activate_test_renderer(&state, 50);
     let (mut receiver, registration) =
-        register_pending(&state, 5, 50, |_| Ok(()), None).expect("pending call");
+        register_pending(&state, 5, 50, "main", |_| Ok(()), None).expect("pending call");
     tauri::async_runtime::block_on(crate::mcp::mcp_tool_result(
         main.as_ref().clone(),
         app.handle().clone(),

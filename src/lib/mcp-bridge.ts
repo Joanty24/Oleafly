@@ -1,5 +1,5 @@
 import { i18n } from "@/i18n";
-import { listen, type EventCallback, type UnlistenFn } from "@tauri-apps/api/event";
+import { emit, listen, type EventCallback, type UnlistenFn } from "@tauri-apps/api/event";
 import {
   createOleaflyTools,
   createFigureTools,
@@ -22,13 +22,14 @@ import {
   listProjects,
   mcpBeginRendererSession,
   mcpEndRendererSession,
+  mcpOpenProjectWindow,
   mcpRegisterTools,
   mcpRendererHeartbeat,
   mcpSetActiveProject,
   mcpStatus,
   mcpToolResult,
 } from "@/lib/tauri";
-import { useFilesStore } from "@/store/files";
+import { runInOpenProject, useFilesStore } from "@/store/files";
 import { useSettingsStore } from "@/store/settings";
 import { openNotes } from "@/features/open-tool";
 import { libraryProjects, opensInNotes } from "@/lib/library-projects";
@@ -39,7 +40,7 @@ import { useCompileStore } from "@/store/compile";
 import { supportsFigureTools } from "@/lib/document-engine";
 import { E2E_HOOKS } from "@/lib/e2e-flags";
 import { logError } from "@/lib/log";
-import { onLeadWindowChange } from "@/lib/lead-window";
+import { isLeadWindow, onLeadWindowChange } from "@/lib/lead-window";
 import { currentWindowLabel } from "@/lib/window-events";
 import { appNoteMcpDeps, createNoteMcpTools, NOTE_MCP_MUTATING_TOOLS } from "@/components/notes/note-mcp-tools";
 
@@ -357,12 +358,12 @@ function createMcpOnlyTools(
   readOnly: boolean,
 ): Record<string, McpToolEntry> {
   const chooseProject = readOnly
-    ? "Read-only mode. Ask the user to open the intended project in Oleafly, then check get_status."
+    ? "Read-only mode. Ask the user to open the intended project in Oleafly, reconnect, then check get_status."
     : "Call list_projects, then open_project with the intended project's id as project_id. Ask the user if the choice is unclear. Verify with get_status.";
   return {
     get_status: {
       description:
-        `Call first. Reports the desktop app's active project, main document, engine and last compile outcome. A null project_id means no project is open. ${chooseProject}`,
+        `Call first. Reports this session's selected project, main document, engine and last compile outcome. A null project_id means no project is selected. ${chooseProject}`,
       inputSchema: { type: "object", properties: {}, required: [], additionalProperties: false },
       execute: async () => {
         const files = useFilesStore.getState();
@@ -395,7 +396,7 @@ function createMcpOnlyTools(
     },
     open_project: {
       description:
-        "Switch the shared desktop project. Pass the id from list_projects as project_id. May wait for approval in Oleafly. Check get_status before editing.",
+        "Select a project for this session only. Pass the id from list_projects as project_id. May wait for approval in Oleafly. Check get_status before editing.",
       inputSchema: {
         type: "object",
         properties: { project_id: { type: "string", description: "The project id to open" } },
@@ -428,7 +429,14 @@ function createMcpOnlyTools(
               message: "This id is a note, so it opened in Notes. Project tools still act on the project that was already open.",
             };
           }
-          await useFilesStore.getState().openProject(id, mutationAllowed);
+          // Reuse an existing owner or open a separate window. Only an
+          // empty window may load the project here.
+          if (currentWindowLabel() !== null && await mcpOpenProjectWindow(id)) {
+            return { success: true, project_id: id };
+          }
+          await useFilesStore.getState().openProject(id, () =>
+            mutationAllowed() && (currentWindowLabel() === null || !useFilesStore.getState().projectId),
+          );
           const files = useFilesStore.getState();
           if (files.projectId !== id || files.loading) {
             return { error: `Project ${id} could not be opened.` };
@@ -492,6 +500,7 @@ export function buildMcpToolRegistry(opts: {
     ...createMcpOnlyTools(opts.confirm, opts.mutationAllowed ?? (() => true), opts.readOnly),
     ...(createResearchTaskAiTools({ confirm: opts.confirm }) as Record<string, McpToolEntry>),
     open_overleaf_live: createOverleafAiTools({
+      preserveWindow: true,
       confirm: opts.confirm,
       mutationAllowed: opts.mutationAllowed,
       endsChatRun: false,
@@ -661,18 +670,22 @@ function bridgeSessionIsCurrent(generation: number, session: number | null): ses
   return generation === bridgeCalls.generation && session !== null && session === rendererSession;
 }
 
-async function buildRegistry(generation: number, session: number | null): Promise<void> {
-  if (!bridgeSessionIsCurrent(generation, session)) return;
-  const cfg = await getConfig();
-  primeResearchTasksFlag(cfg);
-  if (!bridgeSessionIsCurrent(generation, session)) return;
-  const nextRegistry = buildMcpToolRegistry({
+function localRegistry(cfg: Awaited<ReturnType<typeof getConfig>>) {
+  return buildMcpToolRegistry({
     confirm: confirmForPolicy(cfg.mcp_approval_policy, confirm),
     readOnly: !!cfg.mcp_read_only,
     onImage: captureImage,
     mutationAllowed,
     notes: useSettingsStore.getState().notes,
   });
+}
+
+async function buildRegistry(generation: number, session: number | null): Promise<void> {
+  if (!bridgeSessionIsCurrent(generation, session)) return;
+  const cfg = await getConfig();
+  primeResearchTasksFlag(cfg);
+  if (!bridgeSessionIsCurrent(generation, session)) return;
+  const nextRegistry = localRegistry(cfg);
   try {
     await mcpRegisterTools(
       Object.entries(nextRegistry).map(([name, tool]) => ({
@@ -695,6 +708,10 @@ async function buildRegistry(generation: number, session: number | null): Promis
 
 export async function refreshMcpRegistry(): Promise<void> {
   await ensureMcpListeners();
+  if (currentWindowLabel() !== null && !isLeadWindow()) {
+    await emit("mcp:refresh-registry");
+    return;
+  }
   await ensureRendererSession();
   await mcpSetActiveProject(useFilesStore.getState().projectId);
   revokeMcpBridgeCalls();
@@ -726,18 +743,28 @@ async function ruleRefusal(toolName: string): Promise<RuleRefusal | null> {
   }
 }
 
-async function handleCall(payload: {
+interface RendererCall {
   callId: number;
   epoch: number;
   rendererSession: number;
+  windowLabel?: string;
+  projectId?: string | null;
   name: string;
   arguments: Record<string, unknown>;
-}, generation: number): Promise<void> {
+}
+
+function admitsCall(payload: RendererCall): boolean {
+  return payload.windowLabel !== undefined
+    ? payload.windowLabel === currentWindowLabel() && (rendererSession === null || payload.rendererSession === rendererSession)
+    : payload.rendererSession === rendererSession;
+}
+
+async function handleCall(payload: RendererCall, generation: number): Promise<void> {
   const callKey = toolCallKey(payload.rendererSession, payload.epoch, payload.callId);
   if (
     generation !== bridgeCalls.generation ||
-    payload.rendererSession !== rendererSession ||
-    !bridgeCalls.registryReady ||
+    !admitsCall(payload) ||
+    (!payload.windowLabel && !bridgeCalls.registryReady) ||
     bridgeCalls.cancelledKeys.has(callKey)
   ) {
     await mcpToolResult(
@@ -752,10 +779,13 @@ async function handleCall(payload: {
   const args = payload.arguments ?? {};
   const toolName = payload.name.slice(0, 128);
   const logId = useMcpActivityStore.getState().beginCall(toolName, args);
-  const tool = payload.name.length <= 128 ? bridgeCalls.registry[payload.name] : undefined;
   let result: McpResult;
   let summary: string | undefined;
   try {
+    // Only the lead window publishes the tool list. Other windows execute
+    // targeted calls with their own stores and the current approval policy.
+    const registry = payload.windowLabel ? localRegistry(await getConfig()) : bridgeCalls.registry;
+    const tool = payload.name.length <= 128 ? registry[payload.name] : undefined;
     if (!tool) {
       result = toMcpResult({ error: `tool not available: ${toolName}` }, []);
       summary = `tool not available: ${toolName}`;
@@ -763,29 +793,37 @@ async function handleCall(payload: {
       bridgeCalls.pendingImages = [];
       bridgeCalls.pendingImageChars = 0;
       try {
-        let refusal = await ruleRefusal(payload.name);
-        const validationError = refusal ? null : validateToolInput(rawSchemaOf(tool.inputSchema), args);
-        let raw = refusal
-          ? { error: refusal.client }
-          : validationError
-            ? { error: `Invalid tool arguments: ${validationError}` }
-            : await tool.execute(args);
+        const execute = async () => {
+          const refusal = await ruleRefusal(payload.name);
+          if (refusal) {
+            summary = refusal.summary;
+            return { error: refusal.client };
+          }
+          const validationError = validateToolInput(rawSchemaOf(tool.inputSchema), args);
+          if (validationError) return { error: `Invalid tool arguments: ${validationError}` };
+          if (!mutationAllowed()) return { error: "MCP request was cancelled." };
+          return tool.execute(args);
+        };
+        let raw = payload.projectId
+          ? await runInOpenProject(payload.projectId, execute)
+          : await execute();
         if (bridgeCalls.cancelledKeys.has(callKey)) {
           raw = { error: "MCP request was cancelled before the tool completed." };
-          refusal = null;
+          summary = undefined;
           bridgeCalls.pendingImages = [];
           bridgeCalls.pendingImageChars = 0;
         }
         result = toMcpResult(raw, bridgeCalls.pendingImages);
         const textResult = result.content.find((part) => part.type === "text");
-        summary = refusal?.summary ?? summarizeMcpResult(textResult?.text, result.isError);
-      } catch (e) {
-        result = toMcpResult({ error: String(e) }, []);
-        summary = summarizeMcpError(e);
+        summary ??= summarizeMcpResult(textResult?.text, result.isError);
+      } finally {
+        bridgeCalls.pendingImages = [];
+        bridgeCalls.pendingImageChars = 0;
       }
-      bridgeCalls.pendingImages = [];
-      bridgeCalls.pendingImageChars = 0;
     }
+  } catch (error) {
+    result = toMcpResult({ error: String(error) }, []);
+    summary = summarizeMcpError(error);
   } finally {
     if (bridgeCalls.activeGeneration === generation) bridgeCalls.activeGeneration = null;
     if (bridgeCalls.activeKey === callKey) bridgeCalls.activeKey = null;
@@ -798,23 +836,24 @@ async function handleCall(payload: {
   await mcpToolResult(payload.callId, result, payload.rendererSession).catch(() => {});
 }
 
-async function ensureMcpListeners(): Promise<void> {
+export async function ensureMcpListeners(): Promise<void> {
   rendererRuntime.listenersReady ??= (async () => {
     const unlisteners: UnlistenFn[] = [];
     const install = async <T>(name: string, handler: EventCallback<T>) => {
-      unlisteners.push(await listen<T>(name, handler));
+      const label = currentWindowLabel();
+      const target = label && name === "mcp:tool-call" ? { kind: "WebviewWindow" as const, label } : undefined;
+      unlisteners.push(await listen<T>(name, handler, { target }));
     };
     try {
-      await install<{
-        callId: number;
-        epoch: number;
-        rendererSession: number;
-        name: string;
-        arguments: Record<string, unknown>;
-      }>("mcp:tool-call", (event) => {
-        if (event.payload.rendererSession !== rendererSession) return;
+      if (currentWindowLabel() !== null) {
+        await install("mcp:refresh-registry", () => {
+          if (isLeadWindow()) void refreshMcpRegistry().catch((error: unknown) => logError("refresh MCP tools", error));
+        });
+      }
+      await install<RendererCall>("mcp:tool-call", (event) => {
+        if (!admitsCall(event.payload)) return;
         const generation = bridgeCalls.generation;
-        if (!bridgeCalls.registryReady || bridgeCalls.queuedCalls >= MAX_QUEUED_CALLS) {
+        if ((!event.payload.windowLabel && !bridgeCalls.registryReady) || bridgeCalls.queuedCalls >= MAX_QUEUED_CALLS) {
           void mcpToolResult(
             event.payload.callId,
             toMcpResult(
@@ -851,7 +890,6 @@ async function ensureMcpListeners(): Promise<void> {
         rendererSession: number;
         reason: "client-disconnected" | "timeout";
       }>("mcp:tool-call-cancelled", (event) => {
-        if (event.payload.rendererSession !== rendererSession) return;
         const callKey = toolCallKey(
           event.payload.rendererSession,
           event.payload.epoch,
@@ -890,12 +928,17 @@ async function ensureMcpListeners(): Promise<void> {
       }>("mcp:requests-revoked", (event) => {
         const { reason, rendererSession: eventSession } = event.payload;
         if (reason === "renderer-session-changed") {
+          if (rendererSession === null) revokeMcpBridgeCalls();
           if (rendererSession !== null && eventSession !== rendererSession) {
             supersedeRendererSession();
           }
           return;
         }
-        if (eventSession !== rendererSession) return;
+        if (rendererSession !== null && eventSession !== rendererSession) return;
+        if (rendererSession === null) {
+          revokeMcpBridgeCalls();
+          return;
+        }
         if (reason === "tool-registry-changed") return;
         if (reason === "renderer-lease-expired") {
           invalidateMcpBridgeCalls(true);
@@ -1061,7 +1104,10 @@ export async function startMcpBridge(): Promise<() => void> {
     w.__mcpStopHeartbeat = stopRendererHeartbeat;
   }
 
-  if (currentWindowLabel() !== null) return startLeadMcpBridge();
+  if (currentWindowLabel() !== null) {
+    await ensureMcpListeners();
+    return startLeadMcpBridge();
+  }
   rendererRuntime.startupReady ??= initializeMcpBridge().catch((error) => {
     rendererRuntime.startupReady = null;
     throw error;

@@ -93,7 +93,14 @@ async function runWindowLaunch(): Promise<void> {
   if (!launch) return;
   try {
     if (launch.kind === "request") await openPendingRequest(launch.request);
-    else await useFilesStore.getState().openProject(launch.projectId);
+    else {
+      // Settling a new project window lets MCP send its first tool call
+      // immediately. The app's lazy bridge import may still be in flight.
+      await import("@/lib/mcp-bridge")
+        .then(({ ensureMcpListeners }) => ensureMcpListeners())
+        .catch((error: unknown) => logError("prepare MCP in the new project window", error));
+      await useFilesStore.getState().openProject(launch.projectId);
+    }
   } catch (error) {
     void logError("open what this window was opened for", error);
   } finally {

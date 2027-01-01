@@ -239,7 +239,7 @@ describe("mcp tool registry", () => {
     const local = buildMcpToolRegistry({ confirm, readOnly: false, onImage: () => {}, mutationAllowed });
     expect(await local.open_overleaf_live.execute({ id: "a" })).toMatchObject({ success: true, projectId: "local-a" });
     expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ tool: "open_overleaf_live" }));
-    expect(overleafHost.openLive).toHaveBeenCalledWith(expect.objectContaining({ remoteId: "a" }), mutationAllowed);
+    expect(overleafHost.openLive).toHaveBeenCalledWith(expect.objectContaining({ remoteId: "a" }), mutationAllowed, true);
 
     overleafHost.findLive.mockClear();
     const refusing = buildMcpToolRegistry({ confirm: async () => false, readOnly: false, onImage: () => {}, mutationAllowed });

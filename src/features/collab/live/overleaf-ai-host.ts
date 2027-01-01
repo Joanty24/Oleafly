@@ -195,9 +195,16 @@ function wake(useCollabLiveStore: LiveStore): void {
   collabLiveReconnectNow().catch((error: unknown) => logError("overleaf ai wake live", error));
 }
 
-async function opened(target: LiveTarget, shouldContinue: () => boolean): Promise<LiveOpened> {
+async function opened(target: LiveTarget, shouldContinue: () => boolean, preserveWindow: boolean): Promise<LiveOpened> {
   const projectId = target.importedAs ?? (await openedCopy(target.remoteId));
   if (typeof projectId !== "string") return projectId;
+  const canOpenHere = () => {
+    const current = useFilesStore.getState().projectId;
+    return !current || current === projectId;
+  };
+  if (preserveWindow && !canOpenHere()) {
+    throw new Error(`Select ${projectId} with open_project before starting live editing. This window already has a project.`);
+  }
   const link = await overleafLiveProject(projectId);
   if (!link) return { refused: "not_linked" };
   if (link.paused) {
@@ -207,17 +214,20 @@ async function opened(target: LiveTarget, shouldContinue: () => boolean): Promis
   const { useCollabLiveStore } = await import("@/features/collab/live/live-store");
   const before = useFilesStore.getState().projectId;
   if (before === projectId) wake(useCollabLiveStore);
-  else await useFilesStore.getState().openProject(projectId, shouldContinue);
+  else await useFilesStore.getState().openProject(
+    projectId,
+    preserveWindow ? () => shouldContinue() && canOpenHere() : shouldContinue,
+  );
   const now = useFilesStore.getState().projectId;
   if (now === projectId) return liveSettled(useCollabLiveStore, projectId);
   if (now !== null && now !== before) return { refused: "project_changed" };
   return { refused: shouldContinue() ? "not_opened" : "cancelled" };
 }
 
-export async function openLive(target: LiveTarget, shouldContinue: () => boolean): Promise<LiveOpened> {
+export async function openLive(target: LiveTarget, shouldContinue: () => boolean, preserveWindow = false): Promise<LiveOpened> {
   if (!useSettingsStore.getState().overleafLive) return refuse({ refused: "switch_off" });
   try {
-    const outcome = await opened(target, shouldContinue);
+    const outcome = await opened(target, shouldContinue, preserveWindow);
     return "refused" in outcome ? refuse(outcome) : outcome;
   } catch (error) {
     void logError("overleaf ai open live", error);

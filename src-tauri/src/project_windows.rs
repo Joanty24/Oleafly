@@ -463,6 +463,16 @@ pub(crate) fn owner_of(project_id: &str) -> Option<String> {
     registry().owner(project_id).map(str::to_owned)
 }
 
+// Unlike claims and startup reservations, only a fully loaded editor can
+// service a project-bound MCP call.
+pub(crate) fn settled_owner(project_id: &str) -> Option<String> {
+    let registry = registry();
+    let label = registry.owner(project_id)?;
+    let entry = registry.windows.get(label)?;
+    (entry.project.as_deref() == Some(project_id) && entry.pending.is_none())
+        .then(|| label.to_owned())
+}
+
 pub(crate) fn refuse_if_open_elsewhere<R: Runtime>(
     webview: &Webview<R>,
     project_id: &str,
@@ -642,8 +652,19 @@ pub(crate) fn build_reserved<R: Runtime>(
     label: &str,
     saved: Option<Placement>,
 ) -> Result<(), String> {
+    build_with_visibility(app, label, saved, true)
+}
+
+fn build_with_visibility<R: Runtime>(
+    app: &AppHandle<R>,
+    label: &str,
+    saved: Option<Placement>,
+    visible: bool,
+) -> Result<(), String> {
     let from = current_window(app).filter(|window| window.label() != label);
-    let built = tauri::webview::WebviewWindowBuilder::from_config(app, &window_config(app, label))
+    let mut config = window_config(app, label);
+    config.focus = visible;
+    let built = tauri::webview::WebviewWindowBuilder::from_config(app, &config)
         .and_then(tauri::webview::WebviewWindowBuilder::build);
     let window = match built {
         Ok(window) => window,
@@ -659,10 +680,52 @@ pub(crate) fn build_reserved<R: Runtime>(
     let frame = window.as_ref().window();
     place_new(&frame, saved, from);
     crate::window_frost::frost_window(&window);
-    reveal(&frame);
+    if visible {
+        reveal(&frame);
+    }
     reelect(app);
     save_soon();
     Ok(())
+}
+
+/// Keep an occupied editor intact. Reuse an existing project window without
+/// stealing focus, or create one with the same visibility as the caller.
+pub(crate) async fn open_for_mcp(
+    app: AppHandle,
+    caller: &str,
+    project_id: String,
+) -> Result<bool, String> {
+    crate::paths::validate_project_id(&project_id)?;
+    let owner = owner_of(&project_id);
+    if owner.is_none() {
+        if registry().windows.get(caller).is_some_and(Entry::idle) {
+            return Ok(false);
+        }
+        let visible = app
+            .get_window(caller)
+            .is_some_and(|window| window.is_visible().unwrap_or(true));
+        let launch = Launch::Project {
+            project_id: project_id.clone(),
+        };
+        tauri::async_runtime::spawn_blocking(move || {
+            let label = reserve(Some(launch));
+            build_with_visibility(&app, &label, None, visible)
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+    }
+    wait_for_owner(&project_id, Duration::from_secs(20)).await?;
+    Ok(true)
+}
+
+pub(crate) async fn wait_for_owner(project_id: &str, timeout: Duration) -> Result<(), String> {
+    tokio::time::timeout(timeout, async {
+        while settled_owner(project_id).is_none() {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    })
+    .await
+    .map_err(|_| "The requested project did not finish opening in Oleafly.".to_string())
 }
 
 pub(crate) fn open_window<R: Runtime>(
@@ -713,6 +776,9 @@ pub(crate) fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEven
             }
         }
         WindowEvent::Destroyed => {
+            if let Some(state) = window.try_state::<crate::mcp::server::McpState>() {
+                crate::mcp::server::window_closed(&state, label);
+            }
             let others = open_labels(window.app_handle())
                 .iter()
                 .any(|other| other != label);
@@ -740,6 +806,9 @@ pub(crate) fn on_page_load<R: Runtime>(
         return;
     };
     crate::quit_gate::forget_listening(&label);
+    if let Some(state) = webview.try_state::<crate::mcp::server::McpState>() {
+        crate::mcp::server::window_closed(&state, &label);
+    }
     crate::collab::live::release_window(&label);
     let changed = registry().settle(&label, None);
     if changed {

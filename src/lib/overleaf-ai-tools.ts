@@ -11,6 +11,12 @@ const HOST: OverleafToolsHost = {
   describeError,
 };
 
-export function createOverleafAiTools(opts?: Parameters<typeof createOverleafTools>[1]) {
+export function createOverleafAiTools(opts?: Parameters<typeof createOverleafTools>[1] & { preserveWindow?: boolean }) {
+  if (opts?.preserveWindow) {
+    return createOverleafTools({
+      ...HOST,
+      openLive: async (target, shouldContinue) => (await loadHost()).openLive(target, shouldContinue, true),
+    }, opts);
+  }
   return createOverleafTools(HOST, opts);
 }

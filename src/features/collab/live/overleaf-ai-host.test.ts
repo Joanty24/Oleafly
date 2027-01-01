@@ -167,6 +167,13 @@ describe("finding the project to open live", () => {
 });
 
 describe("opening a project live", () => {
+  it("keeps a different session's editor intact when MCP opens a live project", async () => {
+    state.files.projectId = "local-b";
+    await expect(openLive(target("local-a"), () => true, true)).rejects.toThrow("open_project");
+    expect(state.files.openProject).not.toHaveBeenCalled();
+    expect(api.resume).not.toHaveBeenCalled();
+  });
+
   it("opens an imported copy and waits until it is online", async () => {
     state.files.openProject.mockImplementation(async (id: string) => {
       state.files.projectId = id;

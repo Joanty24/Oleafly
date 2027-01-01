@@ -1125,6 +1125,18 @@ function copyDestinationFor(path: string, isDir: boolean): string {
   return dir ? `${dir}/${base} copy${ext}` : `${base} copy${ext}`;
 }
 
+// A tool can await an approval, file I/O or a compile. Keep this window's
+// project stable for the whole call, without blocking other windows.
+export function runInOpenProject<T>(projectId: string, operation: () => Promise<T>): Promise<T> {
+  return enqueueProjectTransition(async () => {
+    const files = useFilesStore.getState();
+    if (files.projectId !== projectId || files.loading) {
+      throw new Error("The selected project changed. Check get_status before retrying.");
+    }
+    return operation();
+  });
+}
+
 function enqueueProjectTransition<T>(operation: () => Promise<T>): Promise<T> {
   const queued = projectTransition.catch(() => {}).then(operation);
   projectTransition = queued.then(

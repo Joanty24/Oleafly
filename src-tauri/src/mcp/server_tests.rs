@@ -462,23 +462,30 @@ async fn forwarded_calls_for_a_restricted_open_folder_are_refused_before_routing
     let rules = tempfile::tempdir().unwrap();
     let root = || Some(rules.path().to_path_buf());
     let state = McpState::default();
-    *state.active_project.lock().await = Some("mcp-forward-restricted-project".into());
+    let restricted = Some("mcp-forward-restricted-project".to_string());
     let policy = Some(("ask".to_string(), false));
     for name in ["read_file", "list_files", "write_file"] {
         assert_eq!(
-            forward_route(&state, 0, name, policy.clone(), root()).await,
+            forward_route(&state, 0, name, policy.clone(), root(), restricted.clone()).await,
             Err("This folder is not trusted in Oleafly, so MCP clients cannot use it."),
             "{name}"
         );
     }
-    *state.active_project.lock().await = Some("mcp-forward-trusted-project".into());
     let trusted = Some("mcp-forward-trusted-project".to_string());
     assert_eq!(
-        forward_route(&state, 0, "read_file", policy.clone(), root()).await,
+        forward_route(
+            &state,
+            0,
+            "read_file",
+            policy.clone(),
+            root(),
+            trusted.clone()
+        )
+        .await,
         Ok((ToolRoute::Native, trusted.clone()))
     );
     assert_eq!(
-        forward_route(&state, 0, "write_file", policy, root()).await,
+        forward_route(&state, 0, "write_file", policy, root(), trusted.clone()).await,
         Ok((ToolRoute::RejectNoRenderer, trusted))
     );
 }
@@ -493,22 +500,30 @@ async fn deny_rules_refuse_native_and_forwarded_tools_for_the_open_project() {
     .unwrap();
     let root = || Some(rules.path().to_path_buf());
     let state = McpState::default();
-    *state.active_project.lock().await = Some("mcp-deny-project".into());
+    let denied = Some("mcp-deny-project".to_string());
     let trust = Some(("trust".to_string(), false));
     for name in ["read_file", "write_file", "load_skill"] {
         assert_eq!(
-            forward_route(&state, 0, name, trust.clone(), root()).await,
+            forward_route(&state, 0, name, trust.clone(), root(), denied.clone()).await,
             Err(DENIED_BY_RULES),
             "{name}"
         );
     }
     assert_eq!(
-        forward_route(&state, 0, "list_files", trust.clone(), root()).await,
+        forward_route(
+            &state,
+            0,
+            "list_files",
+            trust.clone(),
+            root(),
+            denied.clone()
+        )
+        .await,
         Ok((ToolRoute::Native, Some("mcp-deny-project".into())))
     );
-    *state.active_project.lock().await = Some("mcp-other-project".into());
+    let other = Some("mcp-other-project".to_string());
     assert_eq!(
-        forward_route(&state, 0, "read_file", trust, root()).await,
+        forward_route(&state, 0, "read_file", trust, root(), other).await,
         Ok((ToolRoute::Native, Some("mcp-other-project".into())))
     );
 }
@@ -522,7 +537,7 @@ async fn a_native_call_keeps_the_project_whose_rules_were_checked() {
     )
     .unwrap();
     let state = McpState::default();
-    *state.active_project.lock().await = Some("mcp-switch-allowed".into());
+    *state.active_project.lock().await = Some("mcp-switch-denied".into());
     let trust = Some(("trust".to_string(), false));
 
     let routed = forward_route(
@@ -531,9 +546,9 @@ async fn a_native_call_keeps_the_project_whose_rules_were_checked() {
         "read_file",
         trust,
         Some(rules.path().to_path_buf()),
+        Some("mcp-switch-allowed".into()),
     )
     .await;
-    *state.active_project.lock().await = Some("mcp-switch-denied".into());
 
     assert_eq!(
         routed,

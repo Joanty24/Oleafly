@@ -27,7 +27,10 @@ const mocks = vi.hoisted(() => ({
   offerQuickActionOnce: vi.fn(async () => {}),
   windowOpenNew: vi.fn(),
   windowTakeLaunch: vi.fn(),
+  ensureMcpListeners: vi.fn(async () => {}),
 }));
+
+vi.mock("@/lib/mcp-bridge", () => ({ ensureMcpListeners: mocks.ensureMcpListeners }));
 
 vi.mock("@/lib/tauri-windows", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/tauri-windows")>()),
@@ -1018,6 +1021,7 @@ describe("what a new window opens at start", () => {
     await settled();
 
     expect(open).toHaveBeenCalledWith(NOTES_ID);
+    expect(mocks.ensureMcpListeners).toHaveBeenCalledBefore(open);
     expect(mocks.openFolderRequest).not.toHaveBeenCalled();
     expect(boot.bootSplashHeld()).toBe(false);
     stop();

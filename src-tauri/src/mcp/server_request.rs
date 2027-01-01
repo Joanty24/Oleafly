@@ -7,6 +7,7 @@
 // genuinely oversized error elsewhere still gets caught.
 #![allow(clippy::result_large_err)]
 
+use super::sessions::{self, Selection, Sessions};
 use super::{
     acquire_request_slot, admission_is_current, json, native_completion_is_reportable, oneshot,
     register_pending, renderer_session_is_fresh, rpc_error, rpc_result, rpc_tool_error, to_bytes,
@@ -15,6 +16,8 @@ use super::{
     State, StatusCode, Value, CALL_TIMEOUT, INSTRUCTIONS, MAX_ACTIVITY_TOOL_NAME_CHARS,
     MAX_REQUEST_BODY_BYTES, REQUEST_BODY_TIMEOUT,
 };
+use crate::project_windows;
+use axum::Extension;
 
 pub(super) async fn collect_body_limited(body: Body, limit: usize) -> Result<Bytes, StatusCode> {
     collect_body_limited_with_timeout(body, limit, REQUEST_BODY_TIMEOUT).await
@@ -179,7 +182,29 @@ impl Drop for NativeActivity {
     }
 }
 
-pub(super) async fn mcp_post(State(app): State<AppHandle>, request: Request) -> Response {
+pub(super) async fn mcp_delete(
+    State(app): State<AppHandle>,
+    Extension(sessions): Extension<Sessions>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) = authenticate_request(&app.state::<McpState>(), &headers).await {
+        return response;
+    }
+    let Some(id) = headers.get(sessions::HEADER).and_then(|v| v.to_str().ok()) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    if sessions.remove(id).await {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        StatusCode::NOT_FOUND.into_response()
+    }
+}
+
+pub(super) async fn mcp_post(
+    State(app): State<AppHandle>,
+    Extension(sessions): Extension<Sessions>,
+    request: Request,
+) -> Response {
     let state = app.state::<McpState>();
     let (epoch, renderer_session) = match authenticate_request(&state, request.headers()).await {
         Ok(admission) => admission,
@@ -194,6 +219,21 @@ pub(super) async fn mcp_post(State(app): State<AppHandle>, request: Request) -> 
             )
         }
     };
+    let select = request
+        .headers()
+        .get("x-oleafly-project-mode")
+        .is_some_and(|mode| mode == "select");
+    let selection = if let Some(header) = request.headers().get(sessions::HEADER) {
+        let Some(selection) = sessions.get(header.to_str().unwrap_or_default()).await else {
+            return status_response(
+                StatusCode::NOT_FOUND,
+                "MCP session expired. Reconnect and verify the project.",
+            );
+        };
+        Some(selection)
+    } else {
+        None
+    };
     let message = match parse_request(request).await {
         Ok(message) => message,
         Err(response) => return response,
@@ -203,13 +243,56 @@ pub(super) async fn mcp_post(State(app): State<AppHandle>, request: Request) -> 
         Err(response) => return response,
     };
     match outcome {
+        RpcOutcome::Reply(v) if message["method"] == "initialize" && v.get("result").is_some() => {
+            // On-demand clients can choose a library project without inheriting
+            // another agent's project. Read-only clients cannot call open_project.
+            let project = if select
+                && state
+                    .registry
+                    .lock()
+                    .await
+                    .iter()
+                    .any(|tool| tool.name == "open_project")
+            {
+                None
+            } else {
+                state.active_project.lock().await.clone()
+            };
+            let Some(id) = sessions.create(project).await else {
+                return StatusCode::TOO_MANY_REQUESTS.into_response();
+            };
+            ([(sessions::HEADER, id)], Json(v)).into_response()
+        }
         RpcOutcome::Reply(v) => (StatusCode::OK, Json(v)).into_response(),
         RpcOutcome::Accepted => StatusCode::ACCEPTED.into_response(),
         RpcOutcome::ForwardCall {
             id,
             name,
             arguments,
-        } => handle_forward_call(&app, &state, epoch, renderer_session, id, name, arguments).await,
+        } => {
+            // The CLI probes get_status before deciding whether to bridge.
+            // A missing/invalid session must never redirect a tool to the UI.
+            let session = match selection {
+                Some(session) => session,
+                None if name == "get_status" => Selection::new(tokio::sync::RwLock::new(
+                    state.active_project.lock().await.clone(),
+                )),
+                None => {
+                    return status_response(
+                        StatusCode::BAD_REQUEST,
+                        "Initialize MCP and include Mcp-Session-Id with tool calls.",
+                    )
+                }
+            };
+            let call = ToolCall {
+                epoch,
+                renderer_session,
+                id,
+                name,
+                arguments,
+            };
+            handle_forward_call(&app, &state, call, session).await
+        }
     }
 }
 
@@ -342,12 +425,12 @@ pub(super) async fn forward_route(
     name: &str,
     config: Option<(String, bool)>,
     rules_root: Option<std::path::PathBuf>,
+    checked: Option<String>,
 ) -> Result<(ToolRoute, Option<String>), &'static str> {
     let (policy, read_only) = effective_policy(config);
     if tool_disabled_by_read_only(read_only, name) {
         return Err("tool disabled by read-only mode");
     }
-    let checked = state.active_project.lock().await.clone();
     if let Some(project) = checked.clone() {
         let needs_project = crate::mcp::native::needs_project(name);
         let tool = name.to_owned();
@@ -375,36 +458,107 @@ pub(super) async fn forward_route(
     Ok((route, checked))
 }
 
-async fn handle_forward_call(
-    app: &AppHandle,
-    state: &McpState,
+struct ToolCall {
     epoch: u64,
     renderer_session: u64,
     id: Value,
     name: String,
     arguments: Value,
+}
+
+fn unselected_status(id: Value, read_only: bool) -> Response {
+    let next = if read_only {
+        "Read-only mode. Ask the user to open the intended project in Oleafly and reconnect."
+    } else {
+        "Call list_projects. Ask if the choice is unclear. Use open_project with the chosen id as project_id, then verify with get_status."
+    };
+    let status = json!({"app_version": env!("CARGO_PKG_VERSION"), "project_id":null,
+        "engine": null, "main_doc": null, "compile_status":"idle", "next_step":next});
+    Json(rpc_result(
+        id,
+        json!({"content":[{"type":"text","text":status.to_string()}]}),
+    ))
+    .into_response()
+}
+
+async fn handle_forward_call(
+    app: &AppHandle,
+    state: &McpState,
+    call: ToolCall,
+    session: Selection,
 ) -> Response {
+    // Never queue a call behind a switch: the caller may still mean the
+    // previous project. Other sessions have independent locks.
+    let switching = matches!(call.name.as_str(), "open_project" | "open_overleaf_live");
+    let Some(mut selection) = sessions::Access::acquire(&session, switching) else {
+        return json_tool_error(
+            call.id,
+            "Project selection is busy. Wait for pending calls and check get_status.",
+        );
+    };
+    let project = selection.project();
     let config = tokio::task::spawn_blocking(|| {
         crate::config::read_config().map(|cfg| (cfg.mcp_approval_policy, cfg.mcp_read_only))
     })
     .await
     .ok()
     .and_then(|read| read.ok());
+    let owner = project.as_deref().and_then(project_windows::settled_owner);
+    if call.name == "get_status" && owner.is_none() {
+        return unselected_status(call.id, effective_policy(config).1);
+    }
+    if owner.is_none()
+        && crate::mcp::native::needs_project(&call.name)
+        && !matches!(
+            call.name.as_str(),
+            "list_projects" | "open_project" | "toggle_theme"
+        )
+    {
+        return json_tool_error(call.id, "No selected project is open for this session. Check get_status, then use list_projects and open_project to select it again. In read-only mode reopen the project and reconnect.");
+    }
     let rules_root = crate::paths::oleafly_root().ok();
-    let (route, checked_project) =
-        match forward_route(state, renderer_session, &name, config, rules_root).await {
-            Ok(routed) => routed,
-            Err(message) => return json_tool_error(id, message),
-        };
+    let (route, checked_project) = match forward_route(
+        state,
+        call.renderer_session,
+        &call.name,
+        config,
+        rules_root,
+        project,
+    )
+    .await
+    {
+        Ok(routed) => routed,
+        Err(message) => return json_tool_error(call.id, message),
+    };
     match route {
         ToolRoute::Native => {
-            run_native_call(app, state, epoch, id, name, arguments, checked_project).await
+            run_native_call(
+                app,
+                state,
+                call.epoch,
+                call.id,
+                call.name,
+                call.arguments,
+                checked_project,
+            )
+            .await
         }
         ToolRoute::Renderer => {
-            forward_to_renderer(app, state, epoch, renderer_session, id, name, arguments).await
+            let Some(window) = owner.or_else(project_windows::lead) else {
+                return json_tool_error(call.id, "No Oleafly window is available.");
+            };
+            let guard = if switching
+                || !crate::mcp::native::needs_project(&call.name)
+                || matches!(call.name.as_str(), "list_projects" | "toggle_theme")
+            {
+                None
+            } else {
+                checked_project
+            };
+            forward_to_renderer(app, state, call, window, guard, selection.writable()).await
         }
         ToolRoute::RejectNoRenderer => json_tool_error(
-            id,
+            call.id,
             "this tool requires an active Oleafly window and user approval",
         ),
     }
@@ -483,21 +637,31 @@ fn native_call_response(
 async fn forward_to_renderer(
     app: &AppHandle,
     state: &McpState,
-    epoch: u64,
-    renderer_session: u64,
-    id: Value,
-    name: String,
-    arguments: Value,
+    call: ToolCall,
+    window: String,
+    project: Option<String>,
+    selection: Option<&mut Option<String>>,
 ) -> Response {
+    let ToolCall {
+        epoch,
+        renderer_session,
+        id,
+        name,
+        arguments,
+    } = call;
     let cancellation_app = app.clone();
     let registration = register_pending(
         state,
         epoch,
         renderer_session,
+        &window,
         |call_id| {
-            app.emit(
+            app.emit_to(
+                window.as_str(),
                 "mcp:tool-call",
                 json!({
+                    "windowLabel": window,
+                    "projectId": project,
                     "callId": call_id,
                     "epoch": epoch,
                     "rendererSession": renderer_session,
@@ -522,6 +686,20 @@ async fn forward_to_renderer(
     if reply.is_err() {
         registration.mark_timed_out();
     }
+    if let (Some(selection), Ok(Ok(PendingReply::Result(result)))) = (selection, &reply) {
+        if let Some(project) = sessions::opened_project(&name, &arguments, result) {
+            if project_windows::wait_for_owner(&project, std::time::Duration::from_secs(2))
+                .await
+                .is_err()
+            {
+                return json_tool_error(
+                    id,
+                    "The project did not finish opening. Check get_status and retry.",
+                );
+            }
+            *selection = Some(project);
+        }
+    }
     pending_reply_response(id, reply)
 }
 
@@ -533,6 +711,10 @@ fn pending_reply_response(
         Ok(Ok(PendingReply::Result(result))) => {
             (StatusCode::OK, Json(rpc_result(id, result))).into_response()
         }
+        Ok(Ok(PendingReply::WindowClosed)) => json_tool_error(
+            id,
+            "The project window closed or reloaded. Check get_status and verify changes before retrying.",
+        ),
         Ok(Ok(PendingReply::ServerStopped)) | Ok(Err(_)) => {
             json_rpc_error(id, "MCP server stopped before the tool call completed")
         }

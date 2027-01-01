@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
     listProjects: vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []),
     mcpBeginRendererSession: vi.fn(async () => 41),
     mcpEndRendererSession: vi.fn(async (_session: number) => {}),
+    mcpOpenProjectWindow: vi.fn(async (_id: string) => true),
     mcpRegisterTools: vi.fn(async (_tools: Array<{ name: string }>, _session: number) => {}),
     mcpRendererHeartbeat: vi.fn(async (_session: number) => {}),
     mcpSetActiveProject: vi.fn(async (_project: string | null) => {}),
@@ -82,7 +83,13 @@ vi.mock("@/lib/skills", () => ({
   isSkillAvailable: (skill: { enabled?: boolean }) => skill.enabled !== false,
   skillScriptCommands: (skill: { dir: string }) => [{ path: "run.py", command: `python3 "${skill.dir}/run.py"` }],
 }));
-vi.mock("@/store/files", () => ({ useFilesStore: { getState: () => mocks.files } }));
+vi.mock("@/store/files", () => ({
+  useFilesStore: { getState: () => mocks.files },
+  runInOpenProject: async (id: string, operation: () => Promise<unknown>) => {
+    if (mocks.files.projectId !== id) throw new Error("The selected project changed.");
+    return operation();
+  },
+}));
 vi.mock("@/store/compile", () => ({ useCompileStore: { getState: () => mocks.compile } }));
 vi.mock("@/lib/document-engine", () => ({ supportsFigureTools: () => mocks.figureEnabled }));
 vi.mock("@/lib/ai-tools", () => {
@@ -564,7 +571,7 @@ describe("MCP bridge runtime", () => {
     expect(mocks.api.mcpRegisterTools).toHaveBeenCalledTimes(2);
   });
 
-  it("serves MCP from a project window only while it is the lead window", async () => {
+  it("only publishes the registry from the lead window", async () => {
     mocks.windowLabel = "project-2";
     const stop = await bridge.startMcpBridge();
     expect(stop).toBe(mocks.stopLead);
@@ -586,6 +593,41 @@ describe("MCP bridge runtime", () => {
     leadChanged(true);
     await until(() => expect(mocks.api.mcpRegisterTools).toHaveBeenLastCalledWith(expect.any(Array), 43));
     expect(mocks.logError).not.toHaveBeenCalled();
+  });
+
+  it("routes a call only to its owner and checks the project again after queueing", async () => {
+    mocks.windowLabel = "project-2";
+    await bridge.startMcpBridge();
+    leadChanged(false);
+    await flush();
+    const request = { epoch: 1, rendererSession: 41, windowLabel: "project-2", projectId: "proj", arguments: {} };
+    emit("mcp:tool-call", { ...request, callId: 1, name: "get_status", windowLabel: "main" });
+    emit("mcp:tool-call", { ...request, callId: 2, name: "get_status" });
+    await settled(2);
+    expect(resultFor(1)).toBeUndefined();
+    expect(JSON.parse(textFor(2) ?? "{}").project_id).toBe("proj");
+    expect(mocks.api.mcpBeginRendererSession).not.toHaveBeenCalled();
+    emit("mcp:tool-call", { ...request, callId: 3, name: "slow" });
+    await until(() => expect(mocks.slow).toHaveLength(1));
+    emit("mcp:tool-call", { ...request, callId: 4, name: "write_file", arguments: { path: "main.tex" } });
+    mocks.files.projectId = "other";
+    mocks.slow[0]({ done: true });
+    expect(await settled(4)).toMatchObject({ isError: true });
+    expect(textFor(4)).toContain("project changed");
+    expect(stores.approvals.getState().queue).toHaveLength(0);
+  });
+
+  it("keeps the previous editor intact when selecting another project", async () => {
+    mocks.windowLabel = "main";
+    mocks.api.listProjects.mockResolvedValue([{ id: "next", name: "Next" }]);
+    mocks.api.getConfig.mockResolvedValue({ mcp_read_only: false, mcp_approval_policy: "trust" });
+    await bridge.startMcpBridge();
+    emit("mcp:tool-call", { callId: 7, epoch: 1, rendererSession: 41, windowLabel: "main", name: "open_project", arguments: { project_id: "next" } });
+    await settled(7);
+    expect(mocks.api.mcpOpenProjectWindow).toHaveBeenCalledWith("next");
+    expect(mocks.files.openProject).not.toHaveBeenCalled();
+    expect(mocks.files.projectId).toBe("proj");
+    expect(JSON.parse(textFor(7) ?? "{}")).toEqual({ success: true, project_id: "next" });
   });
 
   it("logs a lead hand-over it could not take and takes the next one", async () => {

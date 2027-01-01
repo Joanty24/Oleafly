@@ -93,7 +93,8 @@ pub async fn start(app: AppHandle, port: u16) -> Result<u16, String> {
     state.published_epoch.store(0, Ordering::Release);
 
     let router = Router::new()
-        .route("/mcp", post(mcp_post))
+        .route("/mcp", post(mcp_post).delete(super::request::mcp_delete))
+        .layer(axum::Extension(super::sessions::Sessions::default()))
         .with_state(app.clone());
     *state.token.lock().await = Some(token);
     *state.shutdown.lock().await = Some(tx);

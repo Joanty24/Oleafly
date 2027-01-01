@@ -28,9 +28,9 @@ const CANCEL_REASON_CLIENT_DISCONNECTED: &str = "client-disconnected";
 const CANCEL_REASON_TIMEOUT: &str = "timeout";
 
 const INSTRUCTIONS: &str = "Oleafly edits LaTeX, Typst and Markdown. Start with get_status. \
-    Project tools use the desktop app's active project, which can differ from your working directory. \
+    Project tools use this session's selection, independent of other sessions and window focus. \
     If project_id is null or the wrong project is open, use list_projects. Ask the user if the target is unclear. \
-    Pass the chosen id to open_project as project_id, then verify with get_status. In read-only mode ask the user to open it. \
+    Pass the chosen id to open_project as project_id, wait for success, then verify with get_status. In read-only mode ask the user to open it and reconnect. \
     Use list_files or project_map to orient, then read and edit files in the project's source format and call compile. \
     preview_figure and insert_figure work in LaTeX and Typst projects, and load_image works in any project. \
     Opening a project and making changes may wait for approval inside Oleafly. \
@@ -38,6 +38,7 @@ const INSTRUCTIONS: &str = "Oleafly edits LaTeX, Typst and Markdown. Start with 
     and changes made with append_to_note or edit_note_section wait in the note as suggestions the user accepts.";
 
 pub struct McpState {
+    pub(crate) opening: Mutex<()>,
     pub(crate) control: Mutex<()>,
     pub lifecycle: Mutex<()>,
     pub registry: Mutex<Vec<ToolMeta>>,
@@ -74,6 +75,7 @@ struct ServeInstance {
 pub(crate) enum PendingReply {
     Result(Value),
     ServerStopped,
+    WindowClosed,
     Revoked,
 }
 
@@ -84,6 +86,7 @@ pub(crate) enum PendingInterruption {
 }
 
 pub(crate) struct PendingCall {
+    window: String,
     pub(crate) epoch: u64,
     pub(crate) renderer_session: u64,
     pub(crate) sender: oneshot::Sender<PendingReply>,
@@ -92,6 +95,7 @@ pub(crate) struct PendingCall {
 impl Default for McpState {
     fn default() -> Self {
         Self {
+            opening: Mutex::new(()),
             control: Mutex::new(()),
             lifecycle: Mutex::new(()),
             registry: Mutex::new(Vec::new()),
@@ -257,6 +261,7 @@ fn register_pending<'a, Emit>(
     state: &'a McpState,
     epoch: u64,
     renderer_session: u64,
+    window: &str,
     emit: Emit,
     emit_cancellation: Option<CancellationEmitter>,
 ) -> Result<(oneshot::Receiver<PendingReply>, PendingRegistration<'a>), String>
@@ -279,6 +284,7 @@ where
     pending.insert(
         call_id,
         PendingCall {
+            window: window.to_owned(),
             epoch,
             renderer_session,
             sender,
@@ -302,14 +308,22 @@ where
     ))
 }
 
+pub(crate) fn window_closed(state: &McpState, label: &str) {
+    let mut pending = lock_pending(state);
+    for (_, call) in pending.extract_if(|_, call| call.window == label) {
+        let _ = call.sender.send(PendingReply::WindowClosed);
+    }
+}
+
 pub(crate) fn deliver_renderer_result(
     state: &McpState,
+    window: &str,
     call_id: u64,
     mut result: Value,
     renderer_session: u64,
 ) {
     crate::app_error::english_tool_result(&mut result);
-    if let Some(call) = take_pending_result(state, call_id, renderer_session) {
+    if let Some(call) = take_pending_result(state, call_id, renderer_session, window) {
         let _ = call.sender.send(PendingReply::Result(result));
     }
 }
@@ -318,12 +332,14 @@ pub(crate) fn take_pending_result(
     state: &McpState,
     call_id: u64,
     renderer_session: u64,
+    window: &str,
 ) -> Option<PendingCall> {
     let mut pending = lock_pending(state);
     let current_epoch = state.epoch.load(Ordering::Acquire);
     let current_renderer_session = state.active_renderer_session.load(Ordering::Acquire);
     let matches_current = pending.get(&call_id).is_some_and(|call| {
-        call.epoch == current_epoch
+        call.window == window
+            && call.epoch == current_epoch
             && call.renderer_session == renderer_session
             && renderer_session == current_renderer_session
             && renderer_session_is_fresh(state, renderer_session)
@@ -455,6 +471,9 @@ pub(crate) async fn publish_if_ready_locked(
     state.published_epoch.store(epoch, Ordering::Release);
     Ok(true)
 }
+
+#[path = "server_sessions.rs"]
+mod sessions;
 
 #[path = "server_request.rs"]
 mod request;

@@ -1524,6 +1524,7 @@ pub fn run() {
             mcp::mcp_register_tools,
             mcp::mcp_set_active_project,
             mcp::mcp_show_pending_approval,
+            mcp::mcp_open_project_window,
             mcp::mcp_tool_result,
             mcp::mcp_status,
             mcp::mcp_set_enabled,

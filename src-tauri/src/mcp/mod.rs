@@ -106,11 +106,30 @@ pub async fn mcp_show_pending_approval(
     let window = webview.window();
     if crate::quick_capture::keeps_running(&app)
         && window.is_visible().is_ok_and(|visible| !visible)
-        && crate::project_windows::current_label(&app).as_deref() == Some(window.label())
     {
-        crate::project_windows::reveal_current(&app);
+        if crate::project_windows::current_label(&app).as_deref() == Some(window.label()) {
+            crate::project_windows::reveal_current(&app);
+        } else {
+            crate::project_windows::reveal(&window);
+        }
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn mcp_open_project_window(
+    webview: tauri::Webview,
+    app: AppHandle,
+    project_id: String,
+) -> Result<bool, String> {
+    require_bridge_webview(&webview)?;
+    let state = app.state::<McpState>();
+    let _opening = state.opening.lock().await;
+    let cfg = crate::config::read_config()?;
+    if !cfg.mcp_enabled || cfg.mcp_read_only {
+        return Err("Opening a project is disabled by the current MCP policy.".into());
+    }
+    crate::project_windows::open_for_mcp(app.clone(), webview.label(), project_id).await
 }
 
 #[tauri::command]
@@ -225,7 +244,13 @@ pub async fn mcp_tool_result<R: tauri::Runtime>(
     renderer_session: u64,
 ) -> Result<(), String> {
     require_bridge_webview(&webview)?;
-    server::deliver_renderer_result(&app.state::<McpState>(), call_id, result, renderer_session);
+    server::deliver_renderer_result(
+        &app.state::<McpState>(),
+        webview.label(),
+        call_id,
+        result,
+        renderer_session,
+    );
     Ok(())
 }
 

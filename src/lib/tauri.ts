@@ -2170,6 +2170,8 @@ export const mcpBeginRendererSession = async () => {
 export const mcpRendererHeartbeat = (rendererSession: number) =>
   invoke<void>("mcp_renderer_heartbeat", { rendererSession });
 export const mcpShowPendingApproval = () => invoke<void>("mcp_show_pending_approval");
+export const mcpOpenProjectWindow = (projectId: string) =>
+  invoke<boolean>("mcp_open_project_window", { projectId });
 export const mcpEndRendererSession = async (rendererSession: number) => {
   await invoke<void>("mcp_end_renderer_session", { rendererSession });
   if (activeMcpRendererSession === rendererSession) {

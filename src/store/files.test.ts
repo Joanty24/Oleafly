@@ -133,6 +133,7 @@ import {
   onSaveBlockedSettled,
   projectCompatibilityFindings,
   reportFileSaveFailure,
+  runInOpenProject,
   saveFailureToastKey,
   texDistributionGapNotice,
   useFilesStore,
@@ -170,6 +171,25 @@ beforeEach(async () => {
     files: {},
     openTabs: [],
     activePath: null,
+  });
+});
+
+describe("project-bound MCP calls", () => {
+  it("holds the window until the call settles and rejects queued work after a switch", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const tool = runInOpenProject("project", async () => {
+      await pending;
+      return useFilesStore.getState().projectId;
+    });
+    const close = useFilesStore.getState().closeProject();
+    const write = vi.fn(async () => {});
+    const stale = runInOpenProject("project", write);
+    finish();
+    await expect(tool).resolves.toBe("project");
+    await close;
+    await expect(stale).rejects.toThrow("selected project changed");
+    expect(write).not.toHaveBeenCalled();
   });
 });
 
