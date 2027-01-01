@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Each desktop MCP connection keeps its own project. Agents can edit and compile different projects at the same time. Custom HTTP clients must return the `Mcp-Session-Id` header from `initialize` with tool calls.
+- Each desktop MCP connection keeps its own project. Agents can edit and compile different projects at the same time. Older clients that ignore `Mcp-Session-Id` can keep one HTTP connection open per agent.
+- Oleafly closes unused project windows it opened in the background for MCP. Windows you reveal or open yourself stay open.
 
 - Keep the desktop MCP server available without opening Oleafly by hand. Turn on Start Oleafly at sign-in in Settings > Integrations > Oleafly MCP, or let your client run `oleafly mcp --bridge launch` to start the app in the background when needed. Use the tray or menu bar to review requests or quit.
 

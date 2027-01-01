@@ -200,12 +200,35 @@ client's selection alone. Agents sharing one MCP connection share its selection.
   If the project closes, calls stop until it is open again. Check
   `get_status` before retrying an edit.
 
-For custom HTTP clients, keep the `Mcp-Session-Id` response header from
-`initialize` and send it with subsequent requests alongside the bearer
-token. Send `DELETE` to the same URL with both headers when finished.
-The CLI handles this automatically. A missing session on a project tool
-returns HTTP 400. An expired session returns HTTP 404. Initialize a new
-session and check the selection again.
+### When an agent finishes
+
+The CLI ends its session when its input closes. After the last session
+leaves a project, Oleafly waits about 30 seconds before closing an extra
+editor it opened in the background. Selecting the project again during
+that time keeps it open. You can also keep a window by revealing it.
+Windows you opened yourself stay open.
+
+Cleanup waits for pending changes, approvals and compilations. The window
+coordinating the desktop server keeps its project while another project
+is in use. Once idle, the tray host can unload its project and stay ready
+for the next agent. Choose **Quit** to stop Oleafly.
+
+### Older clients and HTTP sessions
+
+For the simplest setup, use `oleafly mcp --bridge launch` over stdio.
+The CLI manages the desktop session for you.
+
+If you connect over HTTP, send the bearer token with every request. Keep
+the `Mcp-Session-Id` response header from `initialize` and return it with
+subsequent requests. Send `DELETE` to the same URL with both headers when
+finished. Sessions expire after 30 minutes without requests.
+
+Older HTTP clients that ignore the session header can use one dedicated
+HTTP/1.1 connection per agent. Run `initialize` on that connection and
+keep it open for all tool calls. Closing the connection ends its implicit
+session. If your client pools connections or opens a new one per request,
+use the CLI or send the session header. Oleafly never infers an agent's
+project from the shared bearer token.
 
 ## What the tools can do
 
@@ -366,6 +389,8 @@ A cloud chat service cannot reach `127.0.0.1` on your machine. Use **Claude Desk
 | No `open_project` tool but `list_projects` works | In read-only mode, open the project yourself in Oleafly, reconnect and check `get_status`. |
 | Empty tool list right after launch | The app registers tools a moment after startup. Retry `tools/list`. |
 | Port changed from `5323` | The preferred port was unavailable, so Oleafly selected a free one. Copy the live URL from Settings. |
+| HTTP 400 on a project tool | Initialize on the same connection, return the session header, or use the CLI over stdio. |
+| HTTP 404 for a session | Reconnect and verify the project with `get_status` before retrying. An invalid ID never falls back to another project. |
 | HTTP 401 | Token mismatch (e.g. after Regenerate). Copy the new token into the client. |
 | HTTP 403 | Client sent an `Origin` header or a non-loopback `Host`. Use a native MCP client, not a browser tab. |
 | Call timed out | Each tool call waits up to **5 minutes** (300 s) for compiles or for you to click Approve. Approve or reject pending cards, or retry. A compile can take longer, up to an hour for a Quarto or Calepin notebook. It keeps running in Oleafly after the call times out, and tools that need the Oleafly window wait behind it, so let it finish before you retry. |
