@@ -12,7 +12,6 @@ use crate::mcp::clients::{
 };
 use crate::mcp::tools::{ToolContext, ToolLimits};
 
-const PING_TIMEOUT: Duration = Duration::from_secs(1);
 const BUILD_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
@@ -22,6 +21,8 @@ pub enum BridgeMode {
     Auto,
     /// Always bridge to the app (fail when it isn't running)
     Always,
+    /// Start Oleafly in the background if needed and bridge to its enabled server
+    Launch,
     /// Never bridge: serve on its own
     Never,
 }
@@ -36,8 +37,13 @@ pub enum Commands {
 pub struct McpArgs {
     #[command(subcommand)]
     pub command: Option<McpSub>,
-    #[arg(long, value_enum, default_value_t = BridgeMode::Auto, help = "Bridge to the Oleafly app: auto, always or never")]
-    pub bridge: BridgeMode,
+    #[arg(
+        long,
+        global = true,
+        value_enum,
+        help = "Bridge to the Oleafly app (default: auto, always for Claude Desktop config)"
+    )]
+    pub bridge: Option<BridgeMode>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -90,40 +96,33 @@ impl CommandModule for Commands {
         match self {
             Self::Mcp(McpArgs {
                 command: Some(McpSub::Config(args)),
-                ..
-            }) => run_config(ctx, args),
+                bridge,
+            }) => run_config(ctx, args, bridge),
             Self::Mcp(McpArgs {
                 command: None,
                 bridge,
-            }) => run_server(ctx, bridge).await,
+            }) => run_server(ctx, bridge.unwrap_or_default()).await,
         }
     }
 }
 
-fn app_not_running() -> CliError {
-    CliError::new(
-        ErrorKind::MissingTool,
-        "mcp.app_not_running",
-        "The Oleafly app isn't running with its MCP server on.",
-    )
-    .hint("Turn it on in Settings › Integrations › Oleafly MCP.")
-}
-
 async fn run_server(ctx: &Context, mode: BridgeMode) -> Result<Outcome, CliError> {
     let data_root = ctx.data_root().map(std::path::Path::to_path_buf);
-    let target = data_root.as_deref().and_then(bridge::discover);
     match mode {
-        BridgeMode::Always => {
-            let (Some(data_root), Some(target)) = (data_root.as_deref(), target) else {
-                return Err(app_not_running());
-            };
-            if !bridge::ping(&target, PING_TIMEOUT).await {
-                return Err(app_not_running());
-            }
+        BridgeMode::Always | BridgeMode::Launch => {
+            let data_root = data_root.as_deref().ok_or_else(bridge::app_not_running)?;
+            let target = bridge::app_target(
+                data_root,
+                mode == BridgeMode::Launch,
+                crate::launcher::launch_for_mcp,
+                Duration::from_secs(20),
+            )
+            .await?;
             bridge::serve_bridge(data_root, target, None).await?;
             return Ok(Outcome::printed());
         }
         BridgeMode::Auto => {
+            let target = data_root.as_deref().and_then(bridge::discover);
             if let (Some(data_root), Some(target)) = (data_root.as_deref(), target) {
                 let root = ctx.project().canonicalize().ok();
                 let ours = root
@@ -170,7 +169,11 @@ fn on_path(name: &str) -> bool {
     std::env::split_paths(&path).any(|folder| folder.join(&file).is_file())
 }
 
-fn run_config(ctx: &Context, args: McpConfigArgs) -> Result<Outcome, CliError> {
+fn run_config(
+    ctx: &Context,
+    args: McpConfigArgs,
+    bridge: Option<BridgeMode>,
+) -> Result<Outcome, CliError> {
     let in_project = crate::engine::open_project(ctx.project(), None, None).is_ok();
     let scope = match (args.scope, args.client) {
         (Some(Scope::Project), Client::ClaudeDesktop) => {
@@ -198,7 +201,18 @@ fn run_config(ctx: &Context, args: McpConfigArgs) -> Result<Outcome, CliError> {
             .map(|path| path.display().to_string())
             .unwrap_or_else(|| "oleafly".to_string()),
     };
-    let entry = entry_for(args.client, scope, &command);
+    let mut entry = entry_for(args.client, scope, &command);
+    if bridge == Some(BridgeMode::Launch) && args.client == Client::Codex {
+        // Leave time for the desktop server to publish its tools on a cold start.
+        entry["startup_timeout_sec"] = json!(30);
+    }
+    let bridge = bridge.and_then(|mode| mode.to_possible_value());
+    let suffix = if let Some(value) = bridge {
+        entry["args"] = json!(["mcp", "--bridge", value.get_name()]);
+        format!(" --bridge {}", value.get_name())
+    } else {
+        String::new()
+    };
     let root = ctx
         .project()
         .canonicalize()
@@ -207,7 +221,7 @@ fn run_config(ctx: &Context, args: McpConfigArgs) -> Result<Outcome, CliError> {
 
     if args.client == Client::ClaudeCode && scope == Scope::User {
         let command_line = format!(
-            "claude mcp add --scope user {} -- \"{command}\" mcp",
+            "claude mcp add --scope user {} -- \"{command}\" mcp{suffix}",
             args.name
         );
         if args.write {

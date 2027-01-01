@@ -170,8 +170,12 @@ pub fn snippet(client: Client, name: &str, entry: &Value) -> String {
             .flatten()
             .map(|arg| format!("{arg}"))
             .collect();
+        let startup = entry
+            .get("startup_timeout_sec")
+            .map(|seconds| format!("startup_timeout_sec = {seconds}\n"))
+            .unwrap_or_default();
         format!(
-            "[mcp_servers.{}]\ncommand = {}\nargs = [{}]\ntool_timeout_sec = {}\n",
+            "[mcp_servers.{}]\ncommand = {}\nargs = [{}]\n{startup}tool_timeout_sec = {}\n",
             toml_edit::Key::new(name),
             entry["command"],
             args.join(", "),

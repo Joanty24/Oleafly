@@ -2507,6 +2507,36 @@ fn doctor_shows_the_effective_typst_settings() {
     }
 }
 
+#[test]
+fn mcp_config_respects_the_requested_bridge_and_keeps_client_defaults() {
+    let dir = TempDir::new().unwrap();
+    for (client, default) in [
+        ("codex", serde_json::json!(["mcp"])),
+        (
+            "claude-desktop",
+            serde_json::json!(["mcp", "--bridge", "always"]),
+        ),
+    ] {
+        for mode in [None, Some("launch"), Some("never")] {
+            let mut args = vec![
+                "mcp", "config", "--client", client, "--scope", "user", "--json",
+            ];
+            if let Some(value) = mode {
+                args.extend(["--bridge", value]);
+            }
+            let output = run(&args, Some(dir.path()));
+            assert!(output.status.success(), "{output:?}");
+            let expected = mode
+                .map(|value| serde_json::json!(["mcp", "--bridge", value]))
+                .unwrap_or_else(|| default.clone());
+            let entry = &json(&output)["entry"];
+            assert_eq!(entry["args"], expected);
+            let startup = (client == "codex" && mode == Some("launch")).then_some(30);
+            assert_eq!(entry["startup_timeout_sec"].as_u64(), startup);
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_headless_mcp_server_exits_on_sigterm_while_its_client_keeps_stdin_open() {

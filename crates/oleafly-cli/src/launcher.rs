@@ -1,3 +1,4 @@
+use crate::mcp::MCP_BACKGROUND_FLAG;
 use oleafly_core::{Error, ErrorKind};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -68,6 +69,15 @@ pub(crate) fn resolve_folder(requested: &Path, current: &Path) -> Result<PathBuf
 }
 
 pub(crate) fn open_in_app(folder: &Path) -> Result<(), Error> {
+    launch_app(Some(folder))
+}
+
+pub(crate) fn launch_for_mcp() -> Result<(), Error> {
+    launch_app(None)
+}
+
+// A background launch must never import the MCP client's working directory.
+fn launch_app(folder: Option<&Path>) -> Result<(), Error> {
     let own = own_executable();
     let launch = match app_override() {
         Some(app) => override_launch(
@@ -109,7 +119,7 @@ fn app_override() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn override_launch(app: &Path, folder: &Path, launch_services: bool) -> Launch {
+fn override_launch(app: &Path, folder: Option<&Path>, launch_services: bool) -> Launch {
     if launch_services && app.extension().is_some_and(|extension| extension == "app") {
         services(OsString::from("-a"), app.as_os_str().to_owned(), folder)
     } else {
@@ -117,24 +127,24 @@ fn override_launch(app: &Path, folder: &Path, launch_services: bool) -> Launch {
     }
 }
 
-fn detached(program: &Path, folder: &Path) -> Launch {
+fn detached(program: &Path, folder: Option<&Path>) -> Launch {
     Launch::Detached {
         program: program.to_path_buf(),
-        arguments: vec![
-            OsString::from(OPEN_FOLDER_FLAG),
-            folder.as_os_str().to_owned(),
-        ],
+        arguments: match folder {
+            Some(folder) => vec![OPEN_FOLDER_FLAG.into(), folder.as_os_str().to_owned()],
+            None => vec![MCP_BACKGROUND_FLAG.into()],
+        },
     }
 }
 
 #[cfg(target_os = "macos")]
-fn installed_app_launch(folder: &Path, own: Option<&Path>) -> Result<Launch, Error> {
+fn installed_app_launch(folder: Option<&Path>, own: Option<&Path>) -> Result<Launch, Error> {
     let own_bundle = own.and_then(enclosing_app_bundle);
     Ok(macos_launch(folder, own_bundle.as_deref()))
 }
 
 #[cfg(windows)]
-fn installed_app_launch(folder: &Path, own: Option<&Path>) -> Result<Launch, Error> {
+fn installed_app_launch(folder: Option<&Path>, own: Option<&Path>) -> Result<Launch, Error> {
     let candidates = windows_candidates(
         own.and_then(Path::parent).map(Path::to_path_buf),
         registry_value,
@@ -147,7 +157,7 @@ fn installed_app_launch(folder: &Path, own: Option<&Path>) -> Result<Launch, Err
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-fn installed_app_launch(folder: &Path, own: Option<&Path>) -> Result<Launch, Error> {
+fn installed_app_launch(folder: Option<&Path>, own: Option<&Path>) -> Result<Launch, Error> {
     let candidates = linux_candidates(
         own_appimage(
             std::env::var_os("APPIMAGE").map(PathBuf::from),
@@ -187,14 +197,23 @@ fn own_executable() -> Option<PathBuf> {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn macos_launch(folder: &Path, own_bundle: Option<&Path>) -> Launch {
+fn macos_launch(folder: Option<&Path>, own_bundle: Option<&Path>) -> Launch {
     match own_bundle {
         Some(bundle) => services(OsString::from("-a"), bundle.as_os_str().to_owned(), folder),
         None => services(OsString::from("-b"), OsString::from(BUNDLE_ID), folder),
     }
 }
 
-fn services(selector: OsString, app: OsString, folder: &Path) -> Launch {
+fn services(selector: OsString, app: OsString, folder: Option<&Path>) -> Launch {
+    let Some(folder) = folder else {
+        return Launch::Services(vec![
+            "-g".into(),
+            selector,
+            app,
+            "--args".into(),
+            MCP_BACKGROUND_FLAG.into(),
+        ]);
+    };
     Launch::Services(vec![
         selector,
         app,
@@ -540,7 +559,7 @@ mod tests {
     fn macos_asks_launch_services_for_the_app_that_owns_the_command() {
         let folder = Path::new("/Users/me/my thesis");
         assert_eq!(
-            macos_launch(folder, None),
+            macos_launch(Some(folder), None),
             Launch::Services(arguments(&[
                 "-b",
                 "com.oleafly.app",
@@ -551,7 +570,7 @@ mod tests {
             ]))
         );
         assert_eq!(
-            macos_launch(folder, Some(Path::new("/Applications/Oleafly.app"))),
+            macos_launch(Some(folder), Some(Path::new("/Applications/Oleafly.app"))),
             Launch::Services(arguments(&[
                 "-a",
                 "/Applications/Oleafly.app",
@@ -585,7 +604,7 @@ mod tests {
     fn an_explicit_app_is_opened_by_bundle_or_run_directly() {
         let folder = Path::new("/work/thesis");
         assert_eq!(
-            override_launch(Path::new("/Users/me/dev/Oleafly.app"), folder, true),
+            override_launch(Path::new("/Users/me/dev/Oleafly.app"), Some(folder), true),
             Launch::Services(arguments(&[
                 "-a",
                 "/Users/me/dev/Oleafly.app",
@@ -596,14 +615,18 @@ mod tests {
             ]))
         );
         assert_eq!(
-            override_launch(Path::new("/opt/oleafly/oleafly-desktop"), folder, true),
+            override_launch(
+                Path::new("/opt/oleafly/oleafly-desktop"),
+                Some(folder),
+                true
+            ),
             Launch::Detached {
                 program: PathBuf::from("/opt/oleafly/oleafly-desktop"),
                 arguments: arguments(&["--open-folder", "/work/thesis"]),
             }
         );
         assert_eq!(
-            override_launch(Path::new("/opt/Oleafly.app"), folder, false),
+            override_launch(Path::new("/opt/Oleafly.app"), Some(folder), false),
             Launch::Detached {
                 program: PathBuf::from("/opt/Oleafly.app"),
                 arguments: arguments(&["--open-folder", "/work/thesis"]),
@@ -795,11 +818,33 @@ mod tests {
         assert_eq!(
             detached(
                 Path::new(r"C:\Users\me\AppData\Local\Oleafly\oleafly.exe"),
-                Path::new(r"C:\Users\me\My Thesis")
+                Some(Path::new(r"C:\Users\me\My Thesis"))
             ),
             Launch::Detached {
                 program: PathBuf::from(r"C:\Users\me\AppData\Local\Oleafly\oleafly.exe"),
                 arguments: arguments(&["--open-folder", r"C:\Users\me\My Thesis"]),
+            }
+        );
+    }
+
+    #[test]
+    fn mcp_launch_never_opens_a_folder_or_activates_the_bundle() {
+        let app = Path::new("/opt/Oleafly.app");
+        assert_eq!(
+            override_launch(app, None, true),
+            Launch::Services(arguments(&[
+                "-g",
+                "-a",
+                "/opt/Oleafly.app",
+                "--args",
+                "--mcp-background"
+            ]))
+        );
+        assert_eq!(
+            override_launch(app, None, false),
+            Launch::Detached {
+                program: app.to_owned(),
+                arguments: arguments(&["--mcp-background"]),
             }
         );
     }

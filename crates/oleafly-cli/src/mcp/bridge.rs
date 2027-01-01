@@ -10,6 +10,7 @@ use zeroize::Zeroizing;
 use crate::contract::{CliError, ErrorKind};
 
 const MAX_ENDPOINT_BYTES: u64 = 64 * 1024;
+const PING_TIMEOUT: Duration = Duration::from_secs(1);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_IN_FLIGHT: usize = 8;
@@ -96,6 +97,60 @@ pub async fn ping(target: &BridgeTarget, timeout: Duration) -> bool {
             .is_ok_and(|value| value.get("result").is_some()),
         _ => false,
     }
+}
+
+pub(crate) fn app_not_running() -> CliError {
+    CliError::new(
+        ErrorKind::MissingTool,
+        "mcp.app_not_running",
+        "The Oleafly app isn't running with its MCP server on.",
+    )
+    .hint("Turn it on in Settings › Integrations › Oleafly MCP.")
+}
+
+async fn ready_target(root: &Path) -> Option<BridgeTarget> {
+    let target = discover(root)?;
+    ping(&target, PING_TIMEOUT).await.then_some(target)
+}
+
+pub(crate) async fn app_target(
+    root: &Path,
+    launch: bool,
+    start: impl FnOnce() -> Result<(), oleafly_core::Error>,
+    timeout: Duration,
+) -> Result<BridgeTarget, CliError> {
+    if let Some(target) = ready_target(root).await {
+        return Ok(target);
+    }
+    if !launch
+        || !crate::app_config::read_app_config(root)
+            .is_some_and(|cfg| cfg.get("mcp_enabled").and_then(|v| v.as_bool()) == Some(true))
+    {
+        return Err(app_not_running());
+    }
+    let marker = crate::daemon::paths::helper_paths(root).app_open;
+    if !crate::daemon::control::app_is_open(&marker) {
+        start()?;
+    }
+    // A previous process may have left discovery data, and the next one may
+    // bind a different port. Only accept a fresh, authenticated response.
+    tokio::time::timeout(timeout, async {
+        loop {
+            if let Some(target) = ready_target(root).await {
+                return target;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .map_err(|_| {
+        CliError::new(
+            ErrorKind::MissingTool,
+            "mcp.start_timeout",
+            "Oleafly's MCP server didn't respond in time.",
+        )
+        .hint("Open Oleafly from the tray, check Settings › Integrations › Oleafly MCP and reconnect.")
+    })
 }
 
 pub async fn app_project_id(target: &BridgeTarget) -> Option<String> {
@@ -422,6 +477,58 @@ mod tests {
             request
         });
         (url, handle)
+    }
+
+    #[tokio::test]
+    async fn launch_waits_for_discovery_and_reuses_a_live_server() {
+        let data = tempfile::tempdir().unwrap();
+        let root = data.path();
+        let discovery = root.join("mcp.json");
+        std::fs::write(root.join("config.json"), r#"{"mcp_enabled":true}"#).unwrap();
+        for running in [false, true] {
+            let (url, server) = serve_once("200 OK", r#"{"result":{}}"#);
+            let publish = || {
+                std::fs::write(&discovery, json!({"url":url,"token":"test"}).to_string()).unwrap()
+            };
+            if running {
+                publish();
+            }
+            let target = app_target(
+                root,
+                true,
+                || {
+                    assert!(!running);
+                    publish();
+                    Ok(())
+                },
+                Duration::from_secs(3),
+            )
+            .await
+            .unwrap();
+            assert_eq!(target.url, url);
+            assert!(server.join().unwrap().contains("ping"));
+        }
+    }
+
+    #[tokio::test]
+    async fn launch_respects_disabled_mcp_and_never_falls_back_to_headless() {
+        let data = tempfile::tempdir().unwrap();
+        let root = data.path();
+        for (enabled, launch) in [(false, true), (true, false)] {
+            std::fs::write(
+                root.join("config.json"),
+                json!({"mcp_enabled": enabled}).to_string(),
+            )
+            .unwrap();
+            let error = app_target(root, launch, || panic!("unexpected launch"), Duration::ZERO)
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, "mcp.app_not_running");
+        }
+        let error = app_target(root, true, || Ok(()), Duration::from_millis(10))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "mcp.start_timeout");
     }
 
     #[tokio::test]
